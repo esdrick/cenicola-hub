@@ -119,9 +119,12 @@ export async function POST(request: NextRequest, { params }: Params) {
       for (const item of cart.items) {
         const variant = await tx.productVariant.findUnique({
           where: { id: item.variant_id },
-          include: { product: { select: { name: true, color: true, type: true } } },
+          include: { product: { select: { name: true, color: true, type: true, is_active: true } } },
         });
         if (!variant) throw new Error(`Variante ${item.variant_id} no encontrada`);
+        if (!variant.product.is_active) {
+          throw new Error(`El producto "${variant.product.name}" está desactivado y no se puede vender`);
+        }
         if (!variant.is_active) throw new Error(`Variante ${variant.size} inactiva`);
 
         const qty = item.quantity;

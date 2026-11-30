@@ -9,7 +9,12 @@ export async function GET() {
   if (!auth.ok) return auth.response;
 
   const rows = await prisma.$queryRaw<{ size: string }[]>`
-    SELECT DISTINCT size FROM product_variants WHERE is_active = true ORDER BY size ASC LIMIT 50
+    SELECT DISTINCT pv.size
+    FROM product_variants pv
+    INNER JOIN products p ON p.id = pv.product_id
+    WHERE pv.is_active = true AND p.is_active = true
+    ORDER BY pv.size ASC
+    LIMIT 50
   `;
 
   return NextResponse.json({ sizes: rows.map((r) => r.size) });

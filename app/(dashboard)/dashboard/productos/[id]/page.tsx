@@ -14,6 +14,7 @@ import { VariantActions } from "@/components/shared/productos/VariantActions";
 import { ColorSelector } from "@/components/shared/productos/ColorSelector";
 import { SizeSelector } from "@/components/shared/productos/SizeSelector";
 import { AddToCartButton } from "@/components/shared/productos/AddToCartButton";
+import { ProductStatusButton } from "@/components/shared/productos/ProductStatusButton";
 import { BackButton } from "@/components/shared/BackButton";
 import { formatVenezuelaDate } from "@/lib/date-utils";
 import { Pencil, ImageOff } from "lucide-react";
@@ -139,20 +140,35 @@ export default async function ProductoDetailPage({
 
   const activeVariants = product.variants.filter((v) => v.is_active);
   const price = activeVariants[0]?.price_bcv;
+  const variantsWithStock = product.variants
+    .map((v) => ({
+      size: v.size,
+      stock: Math.max(v.stock_total, v.stock_online + v.stock_store),
+    }))
+    .filter((v) => v.stock > 0);
+  const totalStockAll = variantsWithStock.reduce((s, v) => s + v.stock, 0);
 
   return (
     <div className="mx-auto max-w-4xl space-y-8">
       {/* Breadcrumb */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <BackButton fallbackHref={backHref} label="Productos" />
         {canEdit && (
-          <Link
-            href={`/dashboard/productos/${product.id}/editar`}
-            className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
-          >
-            <Pencil size={14} className="mr-1.5" />
-            Editar
-          </Link>
+          <div className="flex items-center gap-2">
+            <ProductStatusButton
+              productId={product.id}
+              productName={product.name}
+              isActive={product.is_active}
+              variantsWithStock={variantsWithStock}
+            />
+            <Link
+              href={`/dashboard/productos/${product.id}/editar`}
+              className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+            >
+              <Pencil size={14} className="mr-1.5" />
+              Editar
+            </Link>
+          </div>
         )}
       </div>
 
@@ -172,7 +188,12 @@ export default async function ProductoDetailPage({
             <div className="flex items-start justify-between gap-2">
               <div className="flex flex-wrap gap-2">
                 {!product.is_active && (
-                  <Badge variant="destructive">Inactivo</Badge>
+                  <Badge variant="destructive">Desactivado</Badge>
+                )}
+                {!product.is_active && totalStockAll > 0 && (
+                  <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-800">
+                    Tiene stock ({totalStockAll} ud{totalStockAll !== 1 ? "s" : ""})
+                  </Badge>
                 )}
               </div>
               {canUseCarts && product.is_active && (
@@ -334,13 +355,17 @@ export default async function ProductoDetailPage({
                           )}
                         </TableCell>
                         <TableCell className="text-right">
-                          <VariantActions
-                            variantId={v.id}
-                            productName={product.name}
-                            size={v.size}
-                            currentOnline={v.stock_online}
-                            currentStore={v.stock_store}
-                          />
+                          {product.is_active ? (
+                            <VariantActions
+                              variantId={v.id}
+                              productName={product.name}
+                              size={v.size}
+                              currentOnline={v.stock_online}
+                              currentStore={v.stock_store}
+                            />
+                          ) : (
+                            <span className="text-xs text-gray-400">Reactiva para ajustar</span>
+                          )}
                         </TableCell>
                       </TableRow>
                     ))

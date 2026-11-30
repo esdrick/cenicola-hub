@@ -19,6 +19,7 @@ export async function GET(req: NextRequest) {
 
   const where = {
     is_active: true,
+    product: { is_active: true },
     ...(stockStatus === "sin" && { stock_total: 0 }),
     ...(stockStatus === "bajo" && { stock_total: { gt: 0, lt: LOW_STOCK } }),
     AND: [

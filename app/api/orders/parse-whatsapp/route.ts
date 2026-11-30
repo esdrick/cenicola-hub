@@ -181,8 +181,28 @@ export async function POST(request: NextRequest) {
       if (clientOverrideVariantId) {
         const overrideVar = await prisma.productVariant.findUnique({
           where: { id: clientOverrideVariantId },
-          include: { product: { select: { id: true, name: true, type: true, color: true, photos: true } } },
+          include: { product: { select: { id: true, name: true, type: true, color: true, photos: true, is_active: true } } },
         });
+        if (overrideVar && (!overrideVar.is_active || !overrideVar.product.is_active)) {
+          return {
+            ...item,
+            unitPriceUsd: 0,
+            subtotalUsd: 0,
+            officialUnitPrice: 0,
+            officialSubtotalUsd: 0,
+            originalUnitPrice: null,
+            promoCampaignName: null,
+            promoGroupName: null,
+            promoTier: null,
+            parsedUnitPrice: item.unitPriceUsd,
+            parsedSubtotalUsd: item.subtotalUsd,
+            isPriceTampered: false,
+            matchedVariant: null,
+            matchStatus: "deactivated" as const,
+            deactivatedProductName: overrideVar.product.name,
+            candidateVariants: [],
+          };
+        }
         if (overrideVar) {
           const stock = channel === "online" ? overrideVar.stock_online : overrideVar.stock_store;
           const resolved = resolveWhatsAppOfficialPrice(
@@ -262,7 +282,8 @@ export async function POST(request: NextRequest) {
         photo?: string;
       } | null = null;
 
-      let matchStatus: "exact" | "partial" | "price_tampered" | "not_found" = "not_found";
+      let matchStatus: "exact" | "partial" | "price_tampered" | "not_found" | "deactivated" = "not_found";
+      let deactivatedProductName: string | undefined;
       let officialUnitPrice = 0;
       let matchedPromoMeta: Omit<OfficialPriceWithPromo, "unitPrice"> = {
         originalUnitPrice: null,
@@ -354,8 +375,32 @@ export async function POST(request: NextRequest) {
         if (matchStatus === "exact" || matchStatus === "price_tampered") break;
       }
 
-      const effectiveUnitPrice = matchedVariant ? officialUnitPrice : item.unitPriceUsd;
-      const officialSubtotalUsd = parseFloat((effectiveUnitPrice * item.quantity).toFixed(2));
+      if (!matchedVariant) {
+        const inactiveMatch = await prisma.product.findFirst({
+          where: {
+            is_active: false,
+            OR: [
+              { name: { contains: item.productName, mode: "insensitive" } },
+              ...(searchTerms ? [{ name: { contains: searchTerms, mode: "insensitive" as const } }] : []),
+            ],
+          },
+          select: { id: true, name: true, color: true },
+        });
+        if (inactiveMatch) {
+          matchStatus = "deactivated";
+          deactivatedProductName = inactiveMatch.name;
+        }
+      }
+
+      const effectiveUnitPrice = matchedVariant
+        ? officialUnitPrice
+        : matchStatus === "deactivated"
+        ? 0
+        : item.unitPriceUsd;
+      const officialSubtotalUsd =
+        matchStatus === "deactivated"
+          ? 0
+          : parseFloat((effectiveUnitPrice * item.quantity).toFixed(2));
 
       return {
         ...item,
@@ -372,6 +417,7 @@ export async function POST(request: NextRequest) {
         isPriceTampered: isTampered,
         matchedVariant,
         matchStatus,
+        deactivatedProductName,
         candidateVariants: candidateList,
       };
     })
@@ -380,9 +426,21 @@ export async function POST(request: NextRequest) {
   const rawSum = matchedItems.reduce((sum, i) => sum + i.officialSubtotalUsd, 0);
   const realTotalUsd = Math.ceil(parseFloat(rawSum.toFixed(2)));
   const isAnyPriceTampered = matchedItems.some((i) => i.isPriceTampered);
+  const hasDeactivatedProducts = matchedItems.some((i) => i.matchStatus === "deactivated");
 
   // ACTION 1: DIRECT ORDER CREATION
   if (body.action === "create_order") {
+    if (hasDeactivatedProducts && !body.confirmExcludeDeactivated) {
+      return NextResponse.json(
+        {
+          error:
+            "El mensaje incluye uno o más productos desactivados. Reemplázalos por un producto activo o confirma omitirlos antes de registrar la venta.",
+          hasDeactivatedProducts: true,
+        },
+        { status: 400 }
+      );
+    }
+
     const validItems = matchedItems.filter((i) => i.matchedVariant);
     if (validItems.length === 0) {
       return NextResponse.json(
@@ -500,10 +558,13 @@ export async function POST(request: NextRequest) {
           const v = item.matchedVariant!;
           const variant = await tx.productVariant.findUnique({
             where: { id: v.id },
-            include: { product: { select: { name: true, color: true } } },
+            include: { product: { select: { name: true, color: true, is_active: true } } },
           });
 
           if (!variant) throw new Error(`Variante ${v.id} no encontrada`);
+          if (!variant.is_active || !variant.product.is_active) {
+            throw new Error(`El producto "${variant.product.name}" está desactivado y no se puede vender`);
+          }
 
           const availableStock = channel === "online" ? variant.stock_online : variant.stock_store;
           if (availableStock < item.quantity) {

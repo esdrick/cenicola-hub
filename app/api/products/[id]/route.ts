@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { withAuth, withRole, getClientIp } from "@/lib/api-auth";
 import { generateSku } from "@/lib/sku";
 import { getSetting, saveCustomColor } from "@/lib/settings";
+import { notifyStorePromoRevalidate } from "@/lib/promotions";
 
 type Ctx = { params: { id: string } };
 
@@ -61,7 +62,7 @@ export async function PUT(request: NextRequest, { params }: Ctx) {
     await prisma.$transaction(async (tx) => {
       if (quick_sale === true && !existing.quick_sale) {
         const [count, limit] = await Promise.all([
-          tx.product.count({ where: { quick_sale: true, id: { not: params.id } } }),
+          tx.product.count({ where: { quick_sale: true, is_active: true, id: { not: params.id } } }),
           getSetting("quick_sale_limit"),
         ]);
         if (count >= limit) throw new Error("QUICK_SALE_LIMIT");
@@ -281,5 +282,199 @@ export async function PUT(request: NextRequest, { params }: Ctx) {
     }
     console.error("PUT /api/products/[id]:", err);
     return NextResponse.json({ error: "Error al actualizar el producto" }, { status: 500 });
+  }
+}
+
+// PATCH /api/products/[id] — Desactivar / Reactivar producto
+export async function PATCH(request: NextRequest, { params }: Ctx) {
+  const auth = await withRole(["admin", "inventario"]);
+  if (!auth.ok) return auth.response;
+
+  const body = await request.json().catch(() => null);
+  if (!body || typeof body.is_active !== "boolean") {
+    return NextResponse.json({ error: "El campo is_active (boolean) es requerido" }, { status: 400 });
+  }
+
+  const targetActive: boolean = body.is_active;
+  const ip = getClientIp(request);
+
+  try {
+    const result = await prisma.$transaction(async (tx) => {
+      const existing = await tx.product.findUnique({
+        where: { id: params.id },
+        include: {
+          variants: {
+            select: {
+              id: true,
+              size: true,
+              stock_total: true,
+              stock_online: true,
+              stock_store: true,
+            },
+          },
+        },
+      });
+
+      if (!existing) throw new Error("NOT_FOUND");
+
+      if (existing.is_active === targetActive) {
+        return {
+          changed: false,
+          is_active: existing.is_active,
+          removedCartItemsCount: 0,
+        };
+      }
+
+      if (!targetActive) {
+        // Desactivar: bloquear si alguna variante tiene stock > 0
+        const variantsWithStock = existing.variants
+          .map((v) => ({
+            id: v.id,
+            size: v.size,
+            stock: Math.max(v.stock_total, v.stock_online + v.stock_store),
+          }))
+          .filter((v) => v.stock > 0);
+
+        if (variantsWithStock.length > 0) {
+          throw new Error(`HAS_STOCK:${JSON.stringify(variantsWithStock)}`);
+        }
+
+        const variantIds = existing.variants.map((v) => v.id);
+        let removedCartItemsCount = 0;
+        if (variantIds.length > 0) {
+          const deletedCartItems = await tx.cartItem.deleteMany({
+            where: {
+              variant_id: { in: variantIds },
+              cart: { status: "active" },
+            },
+          });
+          removedCartItemsCount = deletedCartItems.count;
+        }
+
+        await tx.product.update({
+          where: { id: params.id },
+          data: { is_active: false, quick_sale: false },
+        });
+
+        await tx.auditLog.create({
+          data: {
+            user_id: auth.session.id,
+            action: "DEACTIVATE",
+            entity_type: "Product",
+            entity_id: params.id,
+            data_before: {
+              name: existing.name,
+              color: existing.color,
+              is_active: true,
+              quick_sale: existing.quick_sale,
+            },
+            data_after: {
+              name: existing.name,
+              color: existing.color,
+              is_active: false,
+              quick_sale: false,
+              removed_cart_items: removedCartItemsCount,
+            },
+            ip_address: ip,
+          },
+        });
+
+        return {
+          changed: true,
+          is_active: false,
+          removedCartItemsCount,
+        };
+      } else {
+        // Reactivar: validar que no exista otro producto activo con el mismo nombre y color
+        const duplicate = await tx.product.findFirst({
+          where: {
+            id: { not: params.id },
+            name: { equals: existing.name, mode: "insensitive" },
+            color: existing.color ? { equals: existing.color, mode: "insensitive" } : null,
+            is_active: true,
+          },
+          select: { id: true, name: true, color: true },
+        });
+
+        if (duplicate) {
+          throw new Error(`DUP:${duplicate.id}`);
+        }
+
+        await tx.product.update({
+          where: { id: params.id },
+          data: { is_active: true },
+        });
+
+        await tx.auditLog.create({
+          data: {
+            user_id: auth.session.id,
+            action: "REACTIVATE",
+            entity_type: "Product",
+            entity_id: params.id,
+            data_before: {
+              name: existing.name,
+              color: existing.color,
+              is_active: false,
+            },
+            data_after: {
+              name: existing.name,
+              color: existing.color,
+              is_active: true,
+            },
+            ip_address: ip,
+          },
+        });
+
+        return {
+          changed: true,
+          is_active: true,
+          removedCartItemsCount: 0,
+        };
+      }
+    });
+
+    const revalidate = result.changed
+      ? await notifyStorePromoRevalidate()
+      : { success: true, message: "Sin cambios." };
+
+    return NextResponse.json({
+      success: true,
+      is_active: result.is_active,
+      removedCartItemsCount: result.removedCartItemsCount,
+      storeRevalidated: revalidate.success,
+      storeRevalidateMessage: revalidate.message,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (msg === "NOT_FOUND") {
+      return NextResponse.json({ error: "Producto no encontrado" }, { status: 404 });
+    }
+    if (msg.startsWith("HAS_STOCK:")) {
+      const variantsWithStock = JSON.parse(msg.replace("HAS_STOCK:", "")) as Array<{
+        id: string;
+        size: string;
+        stock: number;
+      }>;
+      const summary = variantsWithStock.map((v) => `${v.size}: ${v.stock}`).join(", ");
+      return NextResponse.json(
+        {
+          error: `No se puede desactivar mientras tenga stock disponible (${summary}). Lleva el stock a 0 manualmente primero.`,
+          variantsWithStock,
+        },
+        { status: 409 }
+      );
+    }
+    if (msg.startsWith("DUP:")) {
+      const existingId = msg.replace("DUP:", "");
+      return NextResponse.json(
+        {
+          error: "Ya existe otro producto activo con el mismo nombre y color en el catálogo.",
+          existingId,
+        },
+        { status: 409 }
+      );
+    }
+    console.error("PATCH /api/products/[id]:", err);
+    return NextResponse.json({ error: "Error al cambiar el estado del producto" }, { status: 500 });
   }
 }

@@ -97,8 +97,11 @@ export async function POST(
           where: { id: line.variant_id },
           include: { product: { select: { name: true, color: true, is_active: true } } },
         });
-        if (!variant || !variant.is_active || !variant.product.is_active) {
+        if (!variant || !variant.is_active) {
           throw new Error(`VARIANT_INACTIVE:${line.variant_id}`);
+        }
+        if (!variant.product.is_active) {
+          throw new Error(`PRODUCT_DEACTIVATED:${variant.product.name}`);
         }
 
         const availableStock = order.channel === "online" ? variant.stock_online : variant.stock_store;
@@ -346,6 +349,13 @@ export async function POST(
         { error: "Esta orden tiene el pago dividido entre BCV y Divisas — no se pueden agregar productos desde aquí." },
         { status: 409 }
       );
+    if (msg.startsWith("PRODUCT_DEACTIVATED:")) {
+      const name = msg.slice("PRODUCT_DEACTIVATED:".length);
+      return NextResponse.json(
+        { error: `El producto "${name}" está desactivado y no se puede agregar a la orden` },
+        { status: 409 }
+      );
+    }
     if (msg.startsWith("VARIANT_INACTIVE:"))
       return NextResponse.json({ error: "Uno de los productos seleccionados ya no está disponible" }, { status: 409 });
     if (msg.includes("no cuenta con stock suficiente") || msg.startsWith("INSUFFICIENT_STOCK:"))

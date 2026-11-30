@@ -13,9 +13,12 @@ export function ProductCard({ product, fromUrl }: Props) {
   const [imgError, setImgError] = useState(false);
   const photo = product.photos[0];
   const activeVariants = product.variants.filter((v) => v.is_active);
-  const price = activeVariants[0]?.price_bcv;
-  const totalStock = activeVariants.reduce((s, v) => s + v.stock_total, 0);
+  const price = activeVariants[0]?.price_bcv ?? product.variants[0]?.price_bcv;
+  const totalStock = product.is_active
+    ? activeVariants.reduce((s, v) => s + v.stock_total, 0)
+    : product.variants.reduce((s, v) => s + Math.max(v.stock_total, v.stock_online + v.stock_store), 0);
   const outOfStock = totalStock === 0;
+  const isInactive = !product.is_active;
 
   const href = fromUrl
     ? `/dashboard/productos/${product.id}?from=${encodeURIComponent(fromUrl)}`
@@ -32,7 +35,11 @@ export function ProductCard({ product, fromUrl }: Props) {
       href={href}
       onClick={saveProductClickState}
       className={`group block rounded-xl border shadow-sm transition-shadow hover:shadow-md ${
-        outOfStock
+        isInactive
+          ? totalStock > 0
+            ? "border-amber-300 bg-amber-50/40"
+            : "border-gray-200 bg-gray-50/80 opacity-85"
+          : outOfStock
           ? "border-red-300 bg-red-50"
           : product.hasLowStock
           ? "border-amber-300 bg-amber-50"
@@ -56,17 +63,33 @@ export function ProductCard({ product, fromUrl }: Props) {
           </div>
         )}
 
-        {/* Badges de stock */}
-        {outOfStock && (
-          <span className="absolute left-2 top-2 rounded-full bg-gray-800/80 px-2 py-0.5 text-[11px] font-medium text-white">
-            Agotado
-          </span>
-        )}
-        {!outOfStock && product.hasLowStock && (
-          <span className="absolute left-2 top-2 flex items-center gap-1 rounded-full bg-amber-500/90 px-2 py-0.5 text-[11px] font-medium text-white">
-            <AlertTriangle size={10} />
-            Stock bajo
-          </span>
+        {/* Badges de estado / stock */}
+        {isInactive ? (
+          <div className="absolute left-2 top-2 flex flex-col items-start gap-1">
+            <span className="rounded-full bg-gray-900/85 px-2 py-0.5 text-[11px] font-medium text-white">
+              Desactivado
+            </span>
+            {totalStock > 0 && (
+              <span className="flex items-center gap-1 rounded-full bg-amber-500/95 px-2 py-0.5 text-[11px] font-medium text-white">
+                <AlertTriangle size={10} />
+                Tiene stock ({totalStock} ud{totalStock !== 1 ? "s" : ""})
+              </span>
+            )}
+          </div>
+        ) : (
+          <>
+            {outOfStock && (
+              <span className="absolute left-2 top-2 rounded-full bg-gray-800/80 px-2 py-0.5 text-[11px] font-medium text-white">
+                Agotado
+              </span>
+            )}
+            {!outOfStock && product.hasLowStock && (
+              <span className="absolute left-2 top-2 flex items-center gap-1 rounded-full bg-amber-500/90 px-2 py-0.5 text-[11px] font-medium text-white">
+                <AlertTriangle size={10} />
+                Stock bajo
+              </span>
+            )}
+          </>
         )}
       </div>
 

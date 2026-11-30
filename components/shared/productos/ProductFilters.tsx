@@ -14,23 +14,26 @@ type Props = {
   tipos:  string[];
   colors: string[];
   tallas: string[];
+  inactiveCount?: number;
 };
 
-export function ProductFilters({ tipos, colors, tallas }: Props) {
+export function ProductFilters({ tipos, colors, tallas, inactiveCount = 0 }: Props) {
   const router = useRouter();
   const sp = useSearchParams();
   const [isPending, startTransition] = useTransition();
   const searchRef = useRef<HTMLInputElement>(null);
 
-  const [q,     setQ]     = useState(sp.get("q")     ?? "");
-  const [tipo,  setTipo]  = useState(sp.get("tipo")  ?? "");
-  const [color, setColor] = useState(sp.get("color") ?? "");
-  const [talla, setTalla] = useState(sp.get("talla") ?? "");
+  const [q,      setQ]      = useState(sp.get("q")      ?? "");
+  const [tipo,   setTipo]   = useState(sp.get("tipo")   ?? "");
+  const [color,  setColor]  = useState(sp.get("color")  ?? "");
+  const [talla,  setTalla]  = useState(sp.get("talla")  ?? "");
+  const [estado, setEstado] = useState(sp.get("estado") ?? "");
 
   // Temp values while the dialog is open
-  const [tmpTipo,  setTmpTipo]  = useState("");
-  const [tmpColor, setTmpColor] = useState("");
-  const [tmpTalla, setTmpTalla] = useState("");
+  const [tmpTipo,   setTmpTipo]   = useState("");
+  const [tmpColor,  setTmpColor]  = useState("");
+  const [tmpTalla,  setTmpTalla]  = useState("");
+  const [tmpEstado, setTmpEstado] = useState("");
 
   const [searchOpen,  setSearchOpen]  = useState(!!sp.get("q"));
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -39,46 +42,58 @@ export function ProductFilters({ tipos, colors, tallas }: Props) {
     if (searchOpen) searchRef.current?.focus();
   }, [searchOpen]);
 
-  function navigate(vals: { q: string; tipo: string; color: string; talla: string }) {
+  useEffect(() => {
+    setEstado(sp.get("estado") ?? "");
+  }, [sp]);
+
+  function navigate(vals: { q: string; tipo: string; color: string; talla: string; estado: string }) {
     const p = new URLSearchParams();
-    if (vals.q)     p.set("q",     vals.q);
-    if (vals.tipo)  p.set("tipo",  vals.tipo);
-    if (vals.color) p.set("color", vals.color);
-    if (vals.talla) p.set("talla", vals.talla);
-    startTransition(() => router.push(`/dashboard/productos?${p.toString()}`));
+    if (vals.q)      p.set("q",      vals.q);
+    if (vals.tipo)   p.set("tipo",   vals.tipo);
+    if (vals.color)  p.set("color",  vals.color);
+    if (vals.talla)  p.set("talla",  vals.talla);
+    if (vals.estado) p.set("estado", vals.estado);
+    const qs = p.toString();
+    startTransition(() => router.push(`/dashboard/productos${qs ? `?${qs}` : ""}`));
   }
 
   function applySearch() {
-    navigate({ q, tipo, color, talla });
+    navigate({ q, tipo, color, talla, estado });
   }
 
   function clearSearch() {
     setQ("");
     setSearchOpen(false);
-    navigate({ q: "", tipo, color, talla });
+    navigate({ q: "", tipo, color, talla, estado });
   }
 
   function openFilters() {
     setTmpTipo(tipo);
     setTmpColor(color);
     setTmpTalla(talla);
+    setTmpEstado(estado);
     setFiltersOpen(true);
   }
 
   function applyFilters() {
-    setTipo(tmpTipo); setColor(tmpColor); setTalla(tmpTalla);
+    setTipo(tmpTipo); setColor(tmpColor); setTalla(tmpTalla); setEstado(tmpEstado);
     setFiltersOpen(false);
-    navigate({ q, tipo: tmpTipo, color: tmpColor, talla: tmpTalla });
+    navigate({ q, tipo: tmpTipo, color: tmpColor, talla: tmpTalla, estado: tmpEstado });
   }
 
   function clearFilters() {
-    setTmpTipo(""); setTmpColor(""); setTmpTalla("");
-    setTipo("");    setColor("");    setTalla("");
+    setTmpTipo(""); setTmpColor(""); setTmpTalla(""); setTmpEstado("");
+    setTipo("");    setColor("");    setTalla("");    setEstado("");
     setFiltersOpen(false);
-    navigate({ q, tipo: "", color: "", talla: "" });
+    navigate({ q, tipo: "", color: "", talla: "", estado: "" });
   }
 
-  const activeFilterCount = [sp.get("tipo"), sp.get("color"), sp.get("talla")].filter(Boolean).length;
+  const activeFilterCount = [
+    sp.get("tipo"),
+    sp.get("color"),
+    sp.get("talla"),
+    sp.get("estado") === "inactivos" ? "inactivos" : "",
+  ].filter(Boolean).length;
 
   return (
     <>
@@ -143,6 +158,30 @@ export function ProductFilters({ tipos, colors, tallas }: Props) {
           </DialogHeader>
 
           <div className="max-h-[55vh] space-y-5 overflow-y-auto py-1 pr-1">
+            {/* Estado */}
+            <div className="space-y-2">
+              <p className="text-sm font-medium text-gray-700">Estado</p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTmpEstado(tmpEstado === "inactivos" ? "" : "inactivos")}
+                  className={cn(
+                    "rounded-full border px-3 py-1 text-sm transition-colors",
+                    tmpEstado === "inactivos"
+                      ? "border-gray-900 bg-gray-900 text-white"
+                      : "border-gray-200 text-gray-600 hover:border-gray-400"
+                  )}
+                >
+                  Desactivados{inactiveCount > 0 ? ` (${inactiveCount})` : ""}
+                </button>
+              </div>
+              {tmpEstado === "inactivos" && (
+                <p className="text-xs text-gray-500">
+                  Se mostrarán únicamente los productos desactivados.
+                </p>
+              )}
+            </div>
+
             {/* Tipo */}
             {tipos.length > 0 && (
               <div className="space-y-2">
@@ -217,7 +256,7 @@ export function ProductFilters({ tipos, colors, tallas }: Props) {
             <Button
               variant="ghost"
               onClick={clearFilters}
-              disabled={isPending || (!tmpTipo && !tmpColor && !tmpTalla && !tipo && !color && !talla)}
+              disabled={isPending || (!tmpTipo && !tmpColor && !tmpTalla && !tmpEstado && !tipo && !color && !talla && !estado)}
             >
               Limpiar
             </Button>

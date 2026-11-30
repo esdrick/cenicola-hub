@@ -36,8 +36,12 @@ export async function POST(request: NextRequest) {
       `;
 
       // Read inside transaction so qty_before reflects the committed state at lock time
-      const variant = await tx.productVariant.findUnique({ where: { id: variant_id } });
+      const variant = await tx.productVariant.findUnique({
+        where: { id: variant_id },
+        include: { product: { select: { is_active: true, name: true } } },
+      });
       if (!variant) throw new Error("NOT_FOUND");
+      if (!variant.product.is_active) throw new Error("PRODUCT_INACTIVE");
 
       await tx.productVariant.update({
         where: { id: variant_id },
@@ -97,6 +101,11 @@ export async function POST(request: NextRequest) {
     const msg = err instanceof Error ? err.message : "";
     if (msg === "NOT_FOUND")
       return NextResponse.json({ error: "Variante no encontrada" }, { status: 404 });
+    if (msg === "PRODUCT_INACTIVE")
+      return NextResponse.json(
+        { error: "No se puede ajustar el stock de un producto desactivado. Reactívalo primero." },
+        { status: 400 }
+      );
     console.error("POST /api/inventory/adjust:", err);
     return NextResponse.json({ error: "Error al ajustar el stock" }, { status: 500 });
   }

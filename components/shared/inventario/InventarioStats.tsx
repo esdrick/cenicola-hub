@@ -11,16 +11,16 @@ export async function InventarioStats({ lowStockThreshold, showValue }: Props) {
   const [totalProductos, totalUnitsAgg, totalVariantes, stockBajoCount, stockValueRows] = await Promise.all([
     prisma.product.count({ where: { is_active: true } }),
     prisma.productVariant.aggregate({
-      where: { is_active: true },
+      where: { is_active: true, product: { is_active: true } },
       _sum: { stock_total: true },
     }),
-    prisma.productVariant.count({ where: { is_active: true } }),
+    prisma.productVariant.count({ where: { is_active: true, product: { is_active: true } } }),
     prisma.productVariant.count({
-      where: { is_active: true, stock_total: { lt: lowStockThreshold } },
+      where: { is_active: true, product: { is_active: true }, stock_total: { lt: lowStockThreshold } },
     }),
     showValue
       ? prisma.productVariant.findMany({
-          where: { is_active: true, stock_total: { gt: 0 } },
+          where: { is_active: true, product: { is_active: true }, stock_total: { gt: 0 } },
           select: { stock_total: true, price_bcv: true },
         })
       : Promise.resolve([]),

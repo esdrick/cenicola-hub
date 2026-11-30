@@ -51,7 +51,8 @@ interface MatchedItem {
   size: string;
   color?: string | null;
   tierTag?: string | null;
-  matchStatus: "exact" | "partial" | "price_tampered" | "not_found";
+  matchStatus: "exact" | "partial" | "price_tampered" | "not_found" | "deactivated";
+  deactivatedProductName?: string;
   matchedVariant?: {
     id: string;
     product_id: string;
@@ -110,10 +111,13 @@ export function ImportWhatsAppModal({ className }: { className?: string }) {
   const [items, setItems] = useState<MatchedItem[]>([]);
   const [totalUsd, setTotalUsd] = useState(0);
   const [isAnyPriceTampered, setIsAnyPriceTampered] = useState(false);
+  const [confirmExcludeDeactivated, setConfirmExcludeDeactivated] = useState(false);
 
   const [creatingOrder, setCreatingOrder] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const photoInputRef = useRef<HTMLInputElement>(null);
+
+  const hasDeactivatedItems = items.some((i) => i.matchStatus === "deactivated");
 
   function resetState() {
     setStep("input");
@@ -123,6 +127,7 @@ export function ImportWhatsAppModal({ className }: { className?: string }) {
     setItems([]);
     setTotalUsd(0);
     setIsAnyPriceTampered(false);
+    setConfirmExcludeDeactivated(false);
     setUploadingPhoto(false);
   }
 
@@ -176,6 +181,7 @@ export function ImportWhatsAppModal({ className }: { className?: string }) {
       setItems(data.items);
       setTotalUsd(data.totalUsd);
       setIsAnyPriceTampered(data.isAnyPriceTampered || false);
+      setConfirmExcludeDeactivated(false);
       setStep("review");
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Error al analizar el mensaje";
@@ -208,6 +214,10 @@ export function ImportWhatsAppModal({ className }: { className?: string }) {
   // 1-CLICK AUTOMATIC ORDER CREATION
   async function handleCreateDirectOrder() {
     if (!customer) return;
+    if (hasDeactivatedItems && !confirmExcludeDeactivated) {
+      setError("Confirma omitir los productos desactivados o sustitúyelos antes de registrar la venta.");
+      return;
+    }
     setCreatingOrder(true);
     setError(null);
 
@@ -233,6 +243,7 @@ export function ImportWhatsAppModal({ className }: { className?: string }) {
           action: "create_order",
           customer,
           overrideVariants,
+          confirmExcludeDeactivated,
         }),
       });
       const data = await res.json();
@@ -559,7 +570,11 @@ export function ImportWhatsAppModal({ className }: { className?: string }) {
                       </div>
 
                       <div>
-                        {item.isPriceTampered ? (
+                        {item.matchStatus === "deactivated" ? (
+                          <Badge variant="outline" className="bg-amber-50 text-amber-800 border-amber-300 font-medium">
+                            <AlertTriangle size={12} className="mr-1" /> Producto desactivado
+                          </Badge>
+                        ) : item.isPriceTampered ? (
                           <Badge variant="outline" className="bg-red-50 text-red-700 border-red-200 font-medium">
                             <AlertCircle size={12} className="mr-1" /> Precio Alterado (${item.parsedSubtotalUsd?.toFixed(2)} en texto)
                           </Badge>
@@ -603,6 +618,29 @@ export function ImportWhatsAppModal({ className }: { className?: string }) {
                             </Select>
                           )}
                         </div>
+                      ) : item.matchStatus === "deactivated" ? (
+                        <div className="space-y-2">
+                          <div className="text-xs text-amber-900 bg-amber-50 border border-amber-200 p-2 rounded">
+                            <strong>Producto desactivado:</strong> &quot;{item.deactivatedProductName || item.productName}&quot; está descontinuado y <strong>no se incluirá</strong> en la orden.
+                          </div>
+                          {item.candidateVariants && item.candidateVariants.length > 0 && (
+                            <div className="space-y-1">
+                              <Label className="text-xs font-medium text-amber-900">O reemplazar por un producto activo:</Label>
+                              <Select onValueChange={(val) => { if (typeof val === "string") handleSelectVariant(idx, val); }}>
+                                <SelectTrigger className="h-8 text-xs bg-white border-amber-200">
+                                  <SelectValue placeholder="Elegir producto activo del inventario..." />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {item.candidateVariants.map((cand) => (
+                                    <SelectItem key={cand.id} value={cand.id}>
+                                      {cand.product_name} - Talla {cand.size} ({cand.color || "Sin color"}) — Stock: {cand.stock}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          )}
+                        </div>
                       ) : item.candidateVariants && item.candidateVariants.length > 0 ? (
                         <div className="space-y-1">
                           <Label className="text-xs font-medium text-amber-900">Seleccionar producto coincidente:</Label>
@@ -630,6 +668,20 @@ export function ImportWhatsAppModal({ className }: { className?: string }) {
               </div>
             </div>
 
+            {hasDeactivatedItems && (
+              <label className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={confirmExcludeDeactivated}
+                  onChange={(e) => setConfirmExcludeDeactivated(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-amber-400 accent-amber-700"
+                />
+                <span>
+                  Confirmo omitir los productos desactivados de este mensaje y registrar la venta únicamente con los productos activos seleccionados.
+                </span>
+              </label>
+            )}
+
             <div className="flex flex-col sm:flex-row justify-between items-center gap-3 pt-3 border-t border-gray-200">
               <Button variant="ghost" size="sm" onClick={() => setStep("input")}>
                 <RefreshCw size={14} className="mr-1" /> Volver a pegar texto
@@ -637,7 +689,12 @@ export function ImportWhatsAppModal({ className }: { className?: string }) {
               <div className="flex flex-wrap gap-2 w-full sm:w-auto justify-end">
                 <Button
                   onClick={handleCreateDirectOrder}
-                  disabled={isAnyPriceTampered || creatingOrder || items.every((i) => !i.matchedVariant)}
+                  disabled={
+                    isAnyPriceTampered ||
+                    creatingOrder ||
+                    items.every((i) => !i.matchedVariant) ||
+                    (hasDeactivatedItems && !confirmExcludeDeactivated)
+                  }
                   className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold gap-1.5 shadow-sm disabled:opacity-50 disabled:bg-gray-300 disabled:cursor-not-allowed"
                 >
                   {creatingOrder ? (

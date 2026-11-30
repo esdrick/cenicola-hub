@@ -40,12 +40,12 @@ export async function InventarioDashboard() {
     ultimosMovimientos,
   ] = await Promise.all([
     prisma.product.count({ where: { is_active: true } }),
-    prisma.productVariant.count({ where: { is_active: true, stock_total: { lt: 5 } } }),
+    prisma.productVariant.count({ where: { is_active: true, product: { is_active: true }, stock_total: { lt: 5 } } }),
     prisma.inventoryMovement.count({
       where: { created_at: { gte: todayStart, lte: todayEnd } },
     }),
     prisma.productVariant.findMany({
-      where: { is_active: true, stock_total: { lt: 5 } },
+      where: { is_active: true, product: { is_active: true }, stock_total: { lt: 5 } },
       include: { product: { select: { name: true, color: true } } },
       orderBy: { stock_total: "asc" },
       take: 10,

@@ -211,7 +211,7 @@ export async function POST(request: NextRequest) {
 
       if (quick_sale === true) {
         const [count, limit] = await Promise.all([
-          tx.product.count({ where: { quick_sale: true } }),
+          tx.product.count({ where: { quick_sale: true, is_active: true } }),
           getSetting("quick_sale_limit"),
         ]);
         if (count >= limit) throw new Error("QUICK_SALE_LIMIT");

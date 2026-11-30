@@ -250,10 +250,16 @@ export async function PUT(request: NextRequest, { params }: Params) {
     } else {
       const variant = await prisma.productVariant.findUnique({
         where: { id: variant_id },
-        include: { product: { select: { quick_sale: true } } },
+        include: { product: { select: { quick_sale: true, is_active: true, name: true } } },
       });
       if (!variant || !variant.is_active) {
         return NextResponse.json({ error: "Variante no encontrada" }, { status: 404 });
+      }
+      if (!variant.product.is_active) {
+        return NextResponse.json(
+          { error: `El producto "${variant.product.name}" está desactivado y no se puede agregar al carrito` },
+          { status: 409 }
+        );
       }
 
       if (auth.session.role === "vendedora_tienda" && !variant.product.quick_sale) {

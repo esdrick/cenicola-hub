@@ -41,6 +41,7 @@ async function getStock(params: SearchParams, lowStock: number) {
 
   const where = {
     is_active: true,
+    product: { is_active: true },
     ...(stockStatus === "sin" && { stock_total: 0 }),
     ...(stockStatus === "bajo" && { stock_total: { gt: 0, lt: lowStock } }),
     ...(talla && { size: { contains: talla, mode: "insensitive" as const } }),
@@ -188,7 +189,7 @@ export default async function InventarioPage({
   const [rawSizes, rawTipos] = await Promise.all([
     prisma.productVariant.groupBy({
       by: ["size"],
-      where: { is_active: true },
+      where: { is_active: true, product: { is_active: true } },
       orderBy: { size: "asc" },
     }),
     prisma.product.groupBy({
