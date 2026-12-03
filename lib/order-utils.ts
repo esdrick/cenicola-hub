@@ -158,7 +158,7 @@ export const PAYMENT_TYPE_LABELS: Record<string, string> = {
   transferencia: "Transferencia",
   zelle:         "Zelle",
   pago_movil:    "Pago Móvil",
-  usdt:          "USDT",
+  usdt:          "USDT (Binance)",
 };
 
 export function getPaymentTypeLabel(payment: {
@@ -486,4 +486,200 @@ export async function resolveOrderCustomerContact(
     email: email || null,
   };
 }
+
+export class SerializationConflictError extends Error {
+  constructor(
+    message = "Hubo otra operación simultánea en este momento. Por favor, inténtalo de nuevo."
+  ) {
+    super(message);
+    this.name = "SerializationConflictError";
+  }
+}
+
+export function isSerializationError(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  const e = err as { code?: string; message?: string };
+  if (e.code === "P2034" || e.code === "40001" || e.code === "40P01") {
+    return true;
+  }
+  if (typeof e.message === "string") {
+    const msg = e.message.toLowerCase();
+    return (
+      msg.includes("p2034") ||
+      msg.includes("could not serialize access") ||
+      msg.includes("write conflict") ||
+      msg.includes("deadlock detected")
+    );
+  }
+  return false;
+}
+
+/**
+ * Ejecuta una transacción Serializable y, ante conflicto de serialización (P2034 / 40001),
+ * reintenta una vez automáticamente. Si vuelve a fallar, lanza SerializationConflictError
+ * para responder con 409 ("inténtalo de nuevo") en lugar de un 500.
+ */
+export async function withSerializableRetry<T>(
+  fn: () => Promise<T>
+): Promise<T> {
+  try {
+    return await fn();
+  } catch (firstErr) {
+    if (!isSerializationError(firstErr)) {
+      throw firstErr;
+    }
+    try {
+      return await fn();
+    } catch (secondErr) {
+      if (isSerializationError(secondErr)) {
+        throw new SerializationConflictError();
+      }
+      throw secondErr;
+    }
+  }
+}
+
+export class VerifyDuplicateReferenceError extends Error {
+  orderNumber: string;
+  paymentType: string;
+  reference: string;
+  isSameMethod: boolean;
+  canAdminConfirm: boolean;
+
+  constructor(
+    reference: string,
+    orderNumber: string,
+    paymentType: string,
+    opts?: { isSameMethod?: boolean; isAdmin?: boolean }
+  ) {
+    const methodLabel = PAYMENT_TYPE_LABELS[paymentType] ?? paymentType;
+    const isSameMethod = opts?.isSameMethod ?? true;
+    const isAdmin = opts?.isAdmin ?? false;
+    const msg = isSameMethod
+      ? `No se puede verificar el pago: la referencia ${reference} ya existe con este mismo método (${methodLabel}) en la orden activa ${orderNumber}.`
+      : isAdmin
+        ? `La referencia ${reference} también aparece en la orden activa ${orderNumber} con el método ${methodLabel}. Confirma explícitamente si verificaste ambos pagos en banco.`
+        : `No se puede verificar el pago: la referencia ${reference} coincide con la orden activa ${orderNumber} (${methodLabel}). Solo un administrador puede aprobar esta verificación.`;
+    super(msg);
+    this.name = "VerifyDuplicateReferenceError";
+    this.reference = reference;
+    this.orderNumber = orderNumber;
+    this.paymentType = paymentType;
+    this.isSameMethod = isSameMethod;
+    this.canAdminConfirm = !isSameMethod && isAdmin;
+  }
+}
+
+/**
+ * Busca si una referencia ya existe en otra orden activa (ignorando pagos rechazados
+ * y órdenes canceladas). Siempre prioriza coincidencias del MISMO método de pago antes
+ * de reportar coincidencias en OTRO método distinto.
+ */
+export async function findDuplicatePaymentAcrossActiveOrders(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  db: any,
+  params: {
+    excludeOrderId: string;
+    paymentType: string;
+    reference?: string | null;
+    referenceHash?: string | null;
+    sameMethodOnly?: boolean;
+  }
+): Promise<{
+  orderNumber: string;
+  paymentType: string;
+  isSameMethod: boolean;
+} | null> {
+  if (isCashPaymentType(params.paymentType)) return null;
+
+  const rawRef = (params.reference ?? "").trim();
+  const hash =
+    params.referenceHash || (rawRef ? normalizeReference(rawRef) : "");
+  if (!hash || hash === "EFECTIVO" || hash === "EFECTIVOENTIENDA") {
+    return null;
+  }
+
+  async function searchWithMethodFilter(
+    methodFilter: string | { not: string }
+  ): Promise<{ orderNumber: string; paymentType: string } | null> {
+    const baseWhere = {
+      order_id: { not: params.excludeOrderId },
+      status: { not: "rechazado" as const },
+      order: { status: { not: "cancelada" as const } },
+      payment_type: methodFilter,
+    };
+
+    const byHash = await db.orderPayment.findFirst({
+      where: {
+        ...baseWhere,
+        reference_hash: hash,
+      },
+      select: {
+        payment_type: true,
+        order: { select: { order_number: true } },
+      },
+    });
+
+    if (byHash) {
+      return {
+        orderNumber: byHash.order.order_number,
+        paymentType: byHash.payment_type,
+      };
+    }
+
+    if (rawRef) {
+      const legacyCandidates = await db.orderPayment.findMany({
+        where: {
+          ...baseWhere,
+          reference_hash: null,
+          reference: { contains: rawRef, mode: "insensitive" as const },
+          NOT: {
+            reference: { in: ["", "EFECTIVO", "EFECTIVO EN TIENDA"] },
+          },
+        },
+        select: {
+          reference: true,
+          payment_type: true,
+          order: { select: { order_number: true } },
+        },
+        take: 10,
+      });
+
+      const match = legacyCandidates.find(
+        (c: { reference: string }) => normalizeReference(c.reference) === hash
+      );
+      if (match) {
+        return {
+          orderNumber: match.order.order_number,
+          paymentType: match.payment_type,
+        };
+      }
+    }
+
+    return null;
+  }
+
+  // 1. Primero buscar coincidencia exacta en el MISMO método de pago (bloqueo estricto siempre)
+  const sameMethodMatch = await searchWithMethodFilter(params.paymentType);
+  if (sameMethodMatch) {
+    return { ...sameMethodMatch, isSameMethod: true };
+  }
+
+  if (params.sameMethodOnly) {
+    return null;
+  }
+
+  // 2. Si no existe en el mismo método, buscar en OTROS métodos distintos
+  const crossMethodMatch = await searchWithMethodFilter({
+    not: params.paymentType,
+  });
+  if (crossMethodMatch) {
+    return { ...crossMethodMatch, isSameMethod: false };
+  }
+
+  return null;
+}
+
+
+
 

@@ -8,6 +8,14 @@ export interface ParsedWhatsAppItem {
   tierTag?: string | null; // ej: "Docena", "Mayor", "Detal"
 }
 
+export type WhatsAppPaymentMethod =
+  | "efectivo_bs"
+  | "efectivo_usd"
+  | "transferencia"
+  | "zelle"
+  | "pago_movil"
+  | "usdt";
+
 export interface ParsedWhatsAppCustomer {
   customer_name: string;
   customer_lastname: string;
@@ -16,7 +24,7 @@ export interface ParsedWhatsAppCustomer {
   phone: string;
   address: string;
   shipping_company: string;
-  payment_method: string; // ej: "zelle", "pago_movil", "efectivo_usd", "transferencia", etc.
+  payment_method: WhatsAppPaymentMethod | null;
   payment_reference?: string; // ej: "12345678"
   payment_photo?: string;
 }
@@ -26,6 +34,86 @@ export interface ParsedWhatsAppOrder {
   customer: ParsedWhatsAppCustomer;
   totalUsd: number;
   rawText: string;
+}
+
+/**
+ * Resuelve de forma determinista el método de pago de WhatsApp sin fallback:
+ * - USDT y Binance tienen prioridad absoluta -> "usdt"
+ * - "usd" solo cuenta como "efectivo_usd" cuando es palabra completa (\busd\b)
+ * - Si no se reconoce (o viene vacío), devuelve null
+ */
+export function resolveWhatsAppPaymentType(
+  raw?: string | null
+): WhatsAppPaymentMethod | null {
+  if (!raw) return null;
+
+  // Quitar emoji de billete, formato markdown y sufijo "(Ref: ...)" que genera la tienda web
+  const stripped = raw
+    .replace(/^[\s💵\u{1F4B5}*_]+/u, "")
+    .replace(/\(Ref:[\s\S]*$/i, "")
+    .replace(/[*_]+$/g, "")
+    .trim();
+
+  if (!stripped) return null;
+
+  const clean = stripped
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim();
+
+  // 1. Valores exactos del enum
+  if (clean === "usdt") return "usdt";
+  if (clean === "zelle") return "zelle";
+  if (clean === "pago_movil") return "pago_movil";
+  if (clean === "transferencia") return "transferencia";
+  if (clean === "efectivo_bs") return "efectivo_bs";
+  if (clean === "efectivo_usd") return "efectivo_usd";
+
+  // 2. USDT / Binance PRIMERO (antes de cualquier chequeo de usd o efectivo)
+  if (clean.includes("usdt") || clean.includes("binance")) {
+    return "usdt";
+  }
+
+  // 3. Zelle
+  if (clean.includes("zelle")) {
+    return "zelle";
+  }
+
+  // 4. Pago Móvil
+  if (
+    clean.includes("pago movil") ||
+    clean.includes("pago_movil") ||
+    /\bmovil\b/.test(clean)
+  ) {
+    return "pago_movil";
+  }
+
+  // 5. Transferencia / Banesco
+  if (clean.includes("transferencia") || clean.includes("banesco")) {
+    return "transferencia";
+  }
+
+  // 6. Efectivo en Bolívares
+  if (
+    clean.includes("efectivo") &&
+    (/\bbs\b/.test(clean) || clean.includes("bolivar"))
+  ) {
+    return "efectivo_bs";
+  }
+
+  // 7. Efectivo USD / Divisas / "usd" como palabra completa
+  if (
+    clean.includes("efectivo") ||
+    /\busd\b/.test(clean) ||
+    /\bdivisas?\b/.test(clean) ||
+    /\bdolar(?:es)?\b/.test(clean) ||
+    clean === "$"
+  ) {
+    return "efectivo_usd";
+  }
+
+  return null;
 }
 
 export function parseWhatsAppOrderMessage(text: string): ParsedWhatsAppOrder {
@@ -40,7 +128,7 @@ export function parseWhatsAppOrderMessage(text: string): ParsedWhatsAppOrder {
     phone: "",
     address: "",
     shipping_company: "",
-    payment_method: "zelle",
+    payment_method: null,
     payment_reference: "",
     payment_photo: "",
   };
@@ -157,29 +245,60 @@ export function parseWhatsAppOrderMessage(text: string): ParsedWhatsAppOrder {
           customer.shipping_company = parts[0].trim();
           customer.address = parts.slice(1).join("-").trim();
         } else {
-          const companyMatch = cleanShip.match(/^(MRW|ZOOM|TEALCA|DOMESA|DHL|LIBERTY|SEREX)\s+(.+)$/i);
+          const companyMatch = cleanShip.match(/^(MRW|ZOOM|TEALCA|DOMESA|DHL|LIBERTY|SEREX|LAE)\s+(.+)$/i);
           if (companyMatch) {
             customer.shipping_company = companyMatch[1].toUpperCase();
             customer.address = companyMatch[2].trim();
           } else {
-            customer.shipping_company = customer.shipping_company || "MRW";
+            customer.shipping_company = customer.shipping_company || "";
             customer.address = cleanShip;
           }
         }
         continue;
       }
 
-      // Payment method
-      if (line.startsWith("💵")) {
-        const payStr = line.replace("💵", "").trim().toLowerCase();
-        if (payStr.includes("zelle")) customer.payment_method = "zelle";
-        else if (payStr.includes("movil") || payStr.includes("móvil")) customer.payment_method = "pago_movil";
-        else if (payStr.includes("efectivo") && payStr.includes("bs")) customer.payment_method = "efectivo_bs";
-        else if (payStr.includes("efectivo") || payStr.includes("usd") || payStr.includes("divisas")) customer.payment_method = "efectivo_usd";
-        else if (payStr.includes("transferencia") || payStr.includes("banesco")) customer.payment_method = "transferencia";
-        else if (payStr.includes("usdt") || payStr.includes("binance")) customer.payment_method = "usdt";
-        else customer.payment_method = payStr;
-        continue;
+      // Payment method (emoji 💵, explicit "Pago:/Método:" prefix, or bare handwritten payment line)
+      const isExplicitPaymentLine =
+        line.startsWith("💵") ||
+        /^(?:m[eé]todo(?:\s+de\s+pago)?|forma\s+de\s+pago|pago)\s*:/i.test(line);
+      const isBareCandidatePaymentLine =
+        !isExplicitPaymentLine &&
+        inCustomerSection &&
+        line.length <= 50 &&
+        !/^(?:📝|🖼|☝|🌐|🧾|💳|🔢|\bnota\s*:|\bref(?:\.|\b|erencia))/i.test(line);
+
+      if (isExplicitPaymentLine || isBareCandidatePaymentLine) {
+        const rawMethodPart = line.startsWith("💵")
+          ? line
+          : line.replace(/^(?:m[eé]todo(?:\s+de\s+pago)?|forma\s+de\s+pago|pago)\s*:/i, "");
+        const detectedMethod = resolveWhatsAppPaymentType(rawMethodPart);
+
+        if (isExplicitPaymentLine) {
+          if (detectedMethod) {
+            customer.payment_method = detectedMethod;
+          }
+          // Extract inline "(Ref: ...)" generated by cenicola-store-web on the same 💵 line
+          const inlineRefMatch = line.match(/\(Ref:\s*([A-Za-z0-9\-_]{4,25})/i);
+          if (
+            inlineRefMatch &&
+            !customer.payment_reference &&
+            !/^efectivo$/i.test(inlineRefMatch[1].trim())
+          ) {
+            customer.payment_reference = inlineRefMatch[1].trim();
+          }
+          continue;
+        } else if (detectedMethod) {
+          customer.payment_method = detectedMethod;
+          const inlineRefMatch = line.match(/\(Ref:\s*([A-Za-z0-9\-_]{4,25})/i);
+          if (
+            inlineRefMatch &&
+            !customer.payment_reference &&
+            !/^efectivo$/i.test(inlineRefMatch[1].trim())
+          ) {
+            customer.payment_reference = inlineRefMatch[1].trim();
+          }
+          continue;
+        }
       }
 
       // Payment reference
@@ -188,6 +307,7 @@ export function parseWhatsAppOrderMessage(text: string): ParsedWhatsAppOrder {
       if (
         refMatch &&
         !customer.payment_reference &&
+        !/^efectivo$/i.test(refMatch[1].trim()) &&
         !line.includes("Resumen") &&
         !line.includes("Total") &&
         !line.includes("Q´ FRANELAS")
@@ -215,10 +335,166 @@ export function parseWhatsAppOrderMessage(text: string): ParsedWhatsAppOrder {
     }
   }
 
+  // Efectivo (USD o Bs) nunca lleva referencia ni capture
+  if (
+    customer.payment_method === "efectivo_usd" ||
+    customer.payment_method === "efectivo_bs"
+  ) {
+    customer.payment_reference = "";
+    customer.payment_photo = "";
+  }
+
   return {
     items,
     customer,
     totalUsd: totalUsd || items.reduce((sum, item) => sum + item.subtotalUsd, 0),
     rawText: text,
+  };
+}
+
+export interface WhatsAppCustomerValidationErrors {
+  customer_name?: string;
+  customer_lastname?: string;
+  doc_type?: string;
+  doc_number?: string;
+  phone?: string;
+  shipping_company?: string;
+  address?: string;
+  payment_method?: string;
+}
+
+const VALID_DOC_TYPES = ["V", "P", "J", "E"] as const;
+const NAME_CHARS_RE = /^[\p{L}\s.'-]+$/u;
+
+export function validateWhatsAppCustomer(
+  customer: Partial<ParsedWhatsAppCustomer> | null | undefined,
+  channel: "online" | "tienda" = "online"
+): {
+  valid: boolean;
+  errors: WhatsAppCustomerValidationErrors;
+  missingLabels: string[];
+  firstError: string | null;
+} {
+  const errors: WhatsAppCustomerValidationErrors = {};
+  const missingLabels: string[] = [];
+
+  if (!customer) {
+    return {
+      valid: false,
+      errors: { customer_name: "Datos del cliente requeridos" },
+      missingLabels: ["Datos del cliente"],
+      firstError: "Datos del cliente requeridos",
+    };
+  }
+
+  // 1. Nombre
+  const name = (customer.customer_name ?? "").trim();
+  if (!name) {
+    errors.customer_name = "El nombre es obligatorio";
+    missingLabels.push("Nombre");
+  } else if (name.length < 2) {
+    errors.customer_name = "Mínimo 2 caracteres";
+    missingLabels.push("Nombre");
+  } else if (!NAME_CHARS_RE.test(name)) {
+    errors.customer_name = "Solo letras y espacios";
+    missingLabels.push("Nombre");
+  }
+
+  // 2. Apellido
+  const lastname = (customer.customer_lastname ?? "").trim();
+  if (!lastname) {
+    errors.customer_lastname = "El apellido es obligatorio";
+    missingLabels.push("Apellido");
+  } else if (lastname.length < 2) {
+    errors.customer_lastname = "Mínimo 2 caracteres";
+    missingLabels.push("Apellido");
+  } else if (!NAME_CHARS_RE.test(lastname)) {
+    errors.customer_lastname = "Solo letras y espacios";
+    missingLabels.push("Apellido");
+  }
+
+  // 3. Cédula / Documento
+  const docType = (customer.doc_type ?? "V").toUpperCase();
+  if (!VALID_DOC_TYPES.includes(docType as (typeof VALID_DOC_TYPES)[number])) {
+    errors.doc_type = "Tipo de documento inválido";
+    missingLabels.push("Tipo de documento");
+  }
+
+  const docNumber = (customer.doc_number ?? "").trim();
+  const maxDocLen = docType === "V" ? 9 : 15;
+  if (!docNumber) {
+    errors.doc_number = "La cédula es obligatoria";
+    missingLabels.push("Cédula");
+  } else if (!/^\d+$/.test(docNumber) || /^0+$/.test(docNumber)) {
+    errors.doc_number = "Número de cédula inválido";
+    missingLabels.push("Cédula");
+  } else if (docNumber.length < 6) {
+    errors.doc_number = "Mínimo 6 dígitos";
+    missingLabels.push("Cédula");
+  } else if (docNumber.length > maxDocLen) {
+    errors.doc_number = `Máximo ${maxDocLen} dígitos`;
+    missingLabels.push("Cédula");
+  }
+
+  // 4. Teléfono
+  const rawPhone = (customer.phone ?? "").trim();
+  const phoneDigits = rawPhone.replace(/\D/g, "");
+  if (!rawPhone || !phoneDigits) {
+    errors.phone = "El teléfono es obligatorio";
+    missingLabels.push("Teléfono");
+  } else if (
+    phoneDigits.length < 10 ||
+    phoneDigits.length > 15 ||
+    /^0+$/.test(phoneDigits)
+  ) {
+    errors.phone = "Debe tener entre 10 y 15 dígitos";
+    missingLabels.push("Teléfono");
+  }
+
+  // 5. Método de Pago
+  const resolvedMethod = resolveWhatsAppPaymentType(customer.payment_method);
+  if (!resolvedMethod) {
+    errors.payment_method = "Selecciona un método de pago";
+    missingLabels.push("Método de pago");
+  }
+
+  // 6. Empresa de Envío y Dirección (obligatorios en canal online)
+  const shippingCompany = (customer.shipping_company ?? "").trim();
+  if (channel === "online") {
+    if (!shippingCompany) {
+      errors.shipping_company = "La empresa de envío es obligatoria";
+      missingLabels.push("Empresa de envío");
+    } else if (shippingCompany.length < 2) {
+      errors.shipping_company = "Mínimo 2 caracteres";
+      missingLabels.push("Empresa de envío");
+    }
+  } else if (shippingCompany && shippingCompany.length < 2) {
+    errors.shipping_company = "Mínimo 2 caracteres";
+    missingLabels.push("Empresa de envío");
+  }
+
+  const address = (customer.address ?? "").trim();
+  if (channel === "online") {
+    if (!address) {
+      errors.address = "La dirección o destino es obligatoria";
+      missingLabels.push("Dirección");
+    } else if (address.length < 5) {
+      errors.address = "Mínimo 5 caracteres";
+      missingLabels.push("Dirección");
+    }
+  } else if (address && address.length < 5) {
+    errors.address = "Mínimo 5 caracteres";
+    missingLabels.push("Dirección");
+  }
+
+  const errorMessages = Object.values(errors).filter(
+    (msg): msg is string => Boolean(msg)
+  );
+
+  return {
+    valid: errorMessages.length === 0,
+    errors,
+    missingLabels,
+    firstError: errorMessages[0] ?? null,
   };
 }

@@ -25,7 +25,7 @@ const METODO_LABELS: Record<PaymentType, string> = {
   transferencia: "Transferencia",
   zelle:         "Zelle",
   pago_movil:    "Pago Móvil",
-  usdt:          "USDT",
+  usdt:          "USDT (Binance)",
 };
 
 const METODO_CLASSES: Record<PaymentType, string> = {

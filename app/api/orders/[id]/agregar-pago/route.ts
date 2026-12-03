@@ -1,14 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { withAuth, getClientIp } from "@/lib/api-auth";
-import { normalizeReference, validatePaymentReference } from "@/lib/order-utils";
+import {
+  SerializationConflictError,
+  isSerializationError,
+  normalizeReference,
+  validatePaymentReference,
+  withSerializableRetry,
+} from "@/lib/order-utils";
 import { getVenezuelaDateString } from "@/lib/date-utils";
 import { paymentTypeToPricingMethod } from "@/lib/pricing";
 import type { PaymentType } from "@/app/generated/prisma/client";
 
 const ALLOWED_BY_METHOD: Record<"bcv" | "divisas", string> = {
   bcv: "Efectivo Bs, Transferencia, Pago Móvil",
-  divisas: "Efectivo USD, Zelle, USDT",
+  divisas: "Efectivo USD, Zelle, USDT (Binance)",
 };
 
 export async function POST(
@@ -39,8 +45,9 @@ export async function POST(
   const ip = getClientIp(request);
 
   try {
-    await prisma.$transaction(async (tx) => {
-      const order = await tx.order.findUnique({ where: { id: params.id } });
+    await withSerializableRetry(() =>
+      prisma.$transaction(async (tx) => {
+        const order = await tx.order.findUnique({ where: { id: params.id } });
 
       if (!order) throw new Error("NOT_FOUND");
 
@@ -134,13 +141,14 @@ export async function POST(
         });
         if (sameDup) throw new Error("REF_DUP_SAME_ORDER");
 
-        // Check duplicate across other orders
+        // Check duplicate across other active orders
         const crossDup = await tx.orderPayment.findFirst({
           where: {
             reference_hash: hash,
             payment_type: payment_type as PaymentType,
             status: { not: "rechazado" },
             order_id: { not: order.id },
+            order: { status: { not: "cancelada" } },
           },
           include: { order: { select: { order_number: true } } },
         });
@@ -265,10 +273,20 @@ export async function POST(
           ip_address: ip,
         },
       });
-    }, { isolationLevel: "Serializable" });
+    }, { isolationLevel: "Serializable" })
+    );
 
     return NextResponse.json({ success: true }, { status: 201 });
   } catch (err) {
+    if (err instanceof SerializationConflictError || isSerializationError(err)) {
+      return NextResponse.json(
+        {
+          error:
+            "Hubo otra operación simultánea en este momento. Por favor, inténtalo de nuevo.",
+        },
+        { status: 409 }
+      );
+    }
     const msg = err instanceof Error ? err.message : "";
     if (msg === "NOT_FOUND")
       return NextResponse.json({ error: "Orden no encontrada" }, { status: 404 });

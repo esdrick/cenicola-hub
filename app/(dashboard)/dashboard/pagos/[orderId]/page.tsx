@@ -4,8 +4,11 @@ import { redirect, notFound } from "next/navigation";
 import { getSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { PagoDetailClient } from "@/components/shared/pagos/PagoDetailClient";
-import { resolveOrderCustomerContact } from "@/lib/order-utils";
-import type { PagoOrdenDetailJSON } from "@/types";
+import {
+  findDuplicatePaymentAcrossActiveOrders,
+  resolveOrderCustomerContact,
+} from "@/lib/order-utils";
+import type { PagoOrdenDetailJSON, PaymentType } from "@/types";
 
 export default async function PagoDetailPage({
   params,
@@ -44,23 +47,26 @@ export default async function PagoDetailPage({
 
   const { phone: customerPhone, email: customerEmail } = await resolveOrderCustomerContact(order, prisma);
 
-  // Detect duplicate reference hashes across other orders
-  const duplicates = new Map<string, string | null>();
+  // Detect duplicate references across other active orders (any payment method)
+  const duplicates = new Map<string, { orderNumber: string; paymentType: PaymentType } | null>();
   for (const p of order.payments) {
-    if (!p.reference_hash || p.status === "rechazado") {
+    if (p.status === "rechazado") {
       duplicates.set(p.id, null);
       continue;
     }
-    const dup = await prisma.orderPayment.findFirst({
-      where: {
-        reference_hash: p.reference_hash,
-        payment_type: p.payment_type,
-        status: { not: "rechazado" },
-        order_id: { not: order.id },
-      },
-      include: { order: { select: { order_number: true } } },
+    const dup = await findDuplicatePaymentAcrossActiveOrders(prisma, {
+      excludeOrderId: order.id,
+      paymentType: p.payment_type,
+      reference: p.reference,
+      referenceHash: p.reference_hash,
+      sameMethodOnly: false,
     });
-    duplicates.set(p.id, dup?.order.order_number ?? null);
+    duplicates.set(
+      p.id,
+      dup
+        ? { orderNumber: dup.orderNumber, paymentType: dup.paymentType as PaymentType }
+        : null
+    );
   }
 
   const data: PagoOrdenDetailJSON = {
@@ -110,33 +116,37 @@ export default async function PagoDetailPage({
         product: item.variant.product,
       },
     })),
-    payments: order.payments.map((p) => ({
-      id: p.id,
-      order_id: p.order_id,
-      payment_type: p.payment_type,
-      amount_usd: Number(p.amount_usd),
-      amount_ves: p.amount_ves ? Number(p.amount_ves) : null,
-      exchange_rate_id: p.exchange_rate_id,
-      is_partial: p.is_partial,
-      payment_date: p.payment_date.toISOString().slice(0, 10),
-      payment_time: p.payment_time,
-      reference: p.reference,
-      reference_hash: p.reference_hash,
-      payment_photo: p.payment_photo,
-      status: p.status,
-      rejection_reason: p.rejection_reason,
-      verified_by: p.verified_by,
-      verified_at: p.verified_at?.toISOString() ?? null,
-      created_at: p.created_at.toISOString(),
-      exchange_rate: p.exchange_rate
-        ? {
-            rate_date: p.exchange_rate.rate_date.toISOString().slice(0, 10),
-            usd_to_ves: Number(p.exchange_rate.usd_to_ves),
-          }
-        : null,
-      duplicate_order_number: duplicates.get(p.id) ?? null,
-    })),
+    payments: order.payments.map((p) => {
+      const dup = duplicates.get(p.id) ?? null;
+      return {
+        id: p.id,
+        order_id: p.order_id,
+        payment_type: p.payment_type,
+        amount_usd: Number(p.amount_usd),
+        amount_ves: p.amount_ves ? Number(p.amount_ves) : null,
+        exchange_rate_id: p.exchange_rate_id,
+        is_partial: p.is_partial,
+        payment_date: p.payment_date.toISOString().slice(0, 10),
+        payment_time: p.payment_time,
+        reference: p.reference,
+        reference_hash: p.reference_hash,
+        payment_photo: p.payment_photo,
+        status: p.status,
+        rejection_reason: p.rejection_reason,
+        verified_by: p.verified_by,
+        verified_at: p.verified_at?.toISOString() ?? null,
+        created_at: p.created_at.toISOString(),
+        exchange_rate: p.exchange_rate
+          ? {
+              rate_date: p.exchange_rate.rate_date.toISOString().slice(0, 10),
+              usd_to_ves: Number(p.exchange_rate.usd_to_ves),
+            }
+          : null,
+        duplicate_order_number: dup?.orderNumber ?? null,
+        duplicate_payment_type: dup?.paymentType ?? null,
+      };
+    }),
   };
 
-  return <PagoDetailClient order={data} />;
+  return <PagoDetailClient order={data} isAdmin={session.role === "admin"} />;
 }

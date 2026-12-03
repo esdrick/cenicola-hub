@@ -32,7 +32,7 @@ const METODO_LABELS: Record<PaymentType, string> = {
   transferencia: "Transferencia",
   zelle:         "Zelle",
   pago_movil:    "Pago Móvil",
-  usdt:          "USDT",
+  usdt:          "USDT (Binance)",
 };
 
 const METODO_CLASSES: Record<PaymentType, string> = {
@@ -55,9 +55,9 @@ type PaymentAction = { type: "verify" | "reject"; paymentId: string } | null;
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
-type Props = { order: PagoOrdenDetailJSON };
+type Props = { order: PagoOrdenDetailJSON; isAdmin?: boolean };
 
-export function PagoDetailClient({ order }: Props) {
+export function PagoDetailClient({ order, isAdmin = false }: Props) {
   const router = useRouter();
   const sp = useSearchParams();
   const [isPending, start] = useTransition();
@@ -70,6 +70,7 @@ export function PagoDetailClient({ order }: Props) {
   const [paymentAction, setPaymentAction]   = useState<PaymentAction>(null);
   const [paymentMotivo, setPaymentMotivo]   = useState("");
   const [processingId, setProcessingId]     = useState<string | null>(null);
+  const [confirmVerifyCrossDup, setConfirmVerifyCrossDup] = useState(false);
 
   const [apiError, setApiError]             = useState<string | null>(null);
 
@@ -110,10 +111,23 @@ export function PagoDetailClient({ order }: Props) {
   // Web sales awaiting payment with remaining debt allow adding new payments
   const canAddPayment = isWeb && isActionable && debtUsd > 0.01;
 
-  // Global verify: all pending payments together cover the remaining balance
-  const canVerifyAll = isActionable && (isFullyPaid || order.is_partial_agreed) && pendingPayments.length > 0;
+  const isSameMethodDup = (p: (typeof order.payments)[number]) =>
+    p.duplicate_order_number !== null && p.duplicate_payment_type === p.payment_type;
+  const isCrossMethodDup = (p: (typeof order.payments)[number]) =>
+    p.duplicate_order_number !== null && p.duplicate_payment_type !== p.payment_type;
+  const isVerifyBlockedForPayment = (p: (typeof order.payments)[number]) =>
+    isSameMethodDup(p) || (isCrossMethodDup(p) && !isAdmin);
 
   const hasDuplicates = order.payments.some((p) => p.duplicate_order_number !== null);
+  const hasHardBlockedPendingDups = pendingPayments.some(isVerifyBlockedForPayment);
+  const pendingCrossMethodDups = pendingPayments.filter(isCrossMethodDup);
+
+  // Global verify: blocked if any pending payment has a same-method dup (or cross-method dup for non-admin)
+  const canVerifyAll =
+    isActionable &&
+    !hasHardBlockedPendingDups &&
+    (isFullyPaid || order.is_partial_agreed) &&
+    pendingPayments.length > 0;
 
   const promoCampaigns = Array.from(
     new Set(
@@ -139,15 +153,21 @@ export function PagoDetailClient({ order }: Props) {
 
   function openGlobal(type: GlobalDialog) {
     setApiError(null);
+    setConfirmVerifyCrossDup(false);
     if (type === "reject-all") setGlobalMotivo("");
     setGlobalDialog(type);
   }
 
   async function handleVerifyAll() {
     setApiError(null);
+    const confirmedCross = confirmVerifyCrossDup;
     start(async () => {
       try {
-        const res = await fetch(`/api/pagos/${order.id}/verificar`, { method: "POST" });
+        const res = await fetch(`/api/pagos/${order.id}/verificar`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirmCrossMethodDuplicate: confirmedCross }),
+        });
         const json = await res.json();
         if (!res.ok) {
           setApiError(json.error ?? "Error al verificar los pagos");
@@ -192,6 +212,7 @@ export function PagoDetailClient({ order }: Props) {
 
   function openPaymentAction(type: "verify" | "reject", paymentId: string) {
     setApiError(null);
+    setConfirmVerifyCrossDup(false);
     if (type === "reject") setPaymentMotivo("");
     setPaymentAction({ type, paymentId });
   }
@@ -199,6 +220,7 @@ export function PagoDetailClient({ order }: Props) {
   async function handleVerifyPayment() {
     if (!paymentAction || paymentAction.type !== "verify") return;
     const paymentId = paymentAction.paymentId;
+    const confirmedCross = confirmVerifyCrossDup;
     setApiError(null);
     setProcessingId(paymentId);
     setPaymentAction(null);
@@ -207,7 +229,11 @@ export function PagoDetailClient({ order }: Props) {
       try {
         const res = await fetch(
           `/api/pagos/${order.id}/pago/${paymentId}/verificar`,
-          { method: "POST" }
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ confirmCrossMethodDuplicate: confirmedCross }),
+          }
         );
         const json = await res.json();
         if (!res.ok) {
@@ -324,10 +350,47 @@ export function PagoDetailClient({ order }: Props) {
 
       {/* Duplicate reference warning */}
       {hasDuplicates && (
-        <Alert className="border-red-300 bg-red-50">
-          <TriangleAlert size={16} className="text-red-600" />
-          <AlertDescription className="text-red-800">
-            <strong>Atención:</strong> Uno o más pagos tienen referencias duplicadas en otras órdenes.
+        <Alert
+          className={
+            hasHardBlockedPendingDups || order.payments.some(isSameMethodDup)
+              ? "border-red-300 bg-red-50"
+              : "border-amber-300 bg-amber-50"
+          }
+        >
+          <TriangleAlert
+            size={16}
+            className={
+              hasHardBlockedPendingDups || order.payments.some(isSameMethodDup)
+                ? "text-red-600"
+                : "text-amber-600"
+            }
+          />
+          <AlertDescription
+            className={
+              hasHardBlockedPendingDups || order.payments.some(isSameMethodDup)
+                ? "text-red-800"
+                : "text-amber-900"
+            }
+          >
+            <strong>
+              {hasHardBlockedPendingDups
+                ? "Verificación bloqueada por referencia duplicada:"
+                : "Atención — Referencia coincidente en otro método de pago:"}
+            </strong>{" "}
+            {order.payments
+              .filter((p) => p.duplicate_order_number !== null)
+              .map((p) => {
+                const dupMethod = p.duplicate_payment_type
+                  ? METODO_LABELS[p.duplicate_payment_type] ?? p.duplicate_payment_type
+                  : null;
+                return `Ref. ${p.reference} también figura en la orden activa ${p.duplicate_order_number}${dupMethod ? ` con método ${dupMethod}` : ""}`;
+              })
+              .join(" · ")}
+            {hasHardBlockedPendingDups
+              ? isAdmin
+                ? ". Mismo método de pago: rechaza primero el pago duplicado o cancela la orden incorrecta antes de verificar."
+                : ". Solicita a un administrador su revisión si corresponde a otro banco, o rechaza el pago duplicado."
+              : ". Como administrador puedes aprobar ambos pagos confirmando en el diálogo de verificación tras validar ambos bancos."}
           </AlertDescription>
         </Alert>
       )}
@@ -626,6 +689,9 @@ export function PagoDetailClient({ order }: Props) {
                       {p.duplicate_order_number && (
                         <span className="inline-block rounded bg-red-100 px-1.5 py-0.5 text-xs font-medium text-red-700">
                           ⚠ Duplicado en #{p.duplicate_order_number}
+                          {p.duplicate_payment_type
+                            ? ` (${METODO_LABELS[p.duplicate_payment_type] ?? p.duplicate_payment_type})`
+                            : ""}
                         </span>
                       )}
                       <p>
@@ -654,9 +720,20 @@ export function PagoDetailClient({ order }: Props) {
                           ) : (
                             <>
                               <button
-                                disabled={isProcessing}
+                                disabled={isProcessing || isVerifyBlockedForPayment(p)}
+                                title={
+                                  isVerifyBlockedForPayment(p)
+                                    ? `Bloqueado: referencia activa en ${p.duplicate_order_number}${
+                                        p.duplicate_payment_type
+                                          ? ` · ${METODO_LABELS[p.duplicate_payment_type] ?? p.duplicate_payment_type}`
+                                          : ""
+                                      }`
+                                    : isCrossMethodDup(p)
+                                      ? `Verificar con confirmación de administrador (coincide en ${p.duplicate_order_number})`
+                                      : "Verificar este pago"
+                                }
                                 onClick={() => openPaymentAction("verify", p.id)}
-                                className="flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2 py-1 text-xs text-emerald-700 hover:bg-emerald-100 disabled:opacity-40"
+                                className="flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2 py-1 text-xs text-emerald-700 hover:bg-emerald-100 disabled:opacity-40 disabled:cursor-not-allowed"
                               >
                                 <Check size={11} /> Verificar
                               </button>
@@ -729,8 +806,17 @@ export function PagoDetailClient({ order }: Props) {
                           <div className="flex flex-col gap-0.5">
                             <span className="font-mono text-xs">{p.reference}</span>
                             {p.duplicate_order_number && (
-                              <span className="rounded bg-red-100 px-1.5 py-0.5 text-xs font-medium text-red-700">
+                              <span
+                                className={
+                                  isSameMethodDup(p)
+                                    ? "rounded bg-red-100 px-1.5 py-0.5 text-xs font-medium text-red-700"
+                                    : "rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800"
+                                }
+                              >
                                 ⚠ Duplicado en #{p.duplicate_order_number}
+                                {p.duplicate_payment_type
+                                  ? ` · ${METODO_LABELS[p.duplicate_payment_type] ?? p.duplicate_payment_type}`
+                                  : ""}
                               </span>
                             )}
                             {p.status === "rechazado" && p.rejection_reason && (
@@ -775,10 +861,20 @@ export function PagoDetailClient({ order }: Props) {
                               ) : (
                                 <>
                                   <button
-                                    title="Verificar este pago"
-                                    disabled={isProcessing}
+                                    title={
+                                      isVerifyBlockedForPayment(p)
+                                        ? `Bloqueado: referencia activa en ${p.duplicate_order_number}${
+                                            p.duplicate_payment_type
+                                              ? ` · ${METODO_LABELS[p.duplicate_payment_type] ?? p.duplicate_payment_type}`
+                                              : ""
+                                          }`
+                                        : isCrossMethodDup(p)
+                                          ? `Verificar con confirmación de administrador (coincide en ${p.duplicate_order_number})`
+                                          : "Verificar este pago"
+                                    }
+                                    disabled={isProcessing || isVerifyBlockedForPayment(p)}
                                     onClick={() => openPaymentAction("verify", p.id)}
-                                    className="rounded-md border border-emerald-300 bg-emerald-50 p-1 text-emerald-700 hover:bg-emerald-100 disabled:opacity-40"
+                                    className="rounded-md border border-emerald-300 bg-emerald-50 p-1 text-emerald-700 hover:bg-emerald-100 disabled:opacity-40 disabled:cursor-not-allowed"
                                   >
                                     <Check size={13} />
                                   </button>
@@ -916,11 +1012,45 @@ export function PagoDetailClient({ order }: Props) {
               )}
             </DialogDescription>
           </DialogHeader>
+          {isAdmin && pendingCrossMethodDups.length > 0 && (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 space-y-2 text-xs text-amber-950">
+              <p className="font-semibold">
+                Autorización de Administrador — Referencia coincidente en otro método
+              </p>
+              <ul className="list-disc pl-4 space-y-0.5 text-amber-900">
+                {pendingCrossMethodDups.map((p) => {
+                  const otherLabel = p.duplicate_payment_type
+                    ? METODO_LABELS[p.duplicate_payment_type] ?? p.duplicate_payment_type
+                    : "otro método";
+                  return (
+                    <li key={p.id}>
+                      Ref. <strong className="font-mono">{p.reference}</strong> ({METODO_LABELS[p.payment_type]}) también existe en{" "}
+                      <strong>{p.duplicate_order_number}</strong> con método <strong>{otherLabel}</strong>.
+                    </li>
+                  );
+                })}
+              </ul>
+              <label className="flex items-start gap-2 pt-1 cursor-pointer font-medium">
+                <input
+                  type="checkbox"
+                  checked={confirmVerifyCrossDup}
+                  onChange={(e) => setConfirmVerifyCrossDup(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-amber-500 accent-amber-700"
+                />
+                <span>
+                  Confirmo como administrador que verifiqué en banco que ambos pagos son reales e independientes.
+                </span>
+              </label>
+            </div>
+          )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setGlobalDialog(null)} disabled={isPending}>
               Cancelar
             </Button>
-            <Button onClick={handleVerifyAll} disabled={isPending}>
+            <Button
+              onClick={handleVerifyAll}
+              disabled={isPending || (pendingCrossMethodDups.length > 0 && !confirmVerifyCrossDup)}
+            >
               {isPending ? <Loader2 size={14} className="mr-2 animate-spin" /> : null}
               Confirmar
             </Button>
@@ -1009,14 +1139,52 @@ export function PagoDetailClient({ order }: Props) {
               })()}
             </DialogDescription>
           </DialogHeader>
+          {(() => {
+            const p = order.payments.find((x) => x.id === paymentAction?.paymentId);
+            if (!isAdmin || !p || !isCrossMethodDup(p)) return null;
+            const otherLabel = p.duplicate_payment_type
+              ? METODO_LABELS[p.duplicate_payment_type] ?? p.duplicate_payment_type
+              : "otro método";
+            return (
+              <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 space-y-2 text-xs text-amber-950">
+                <p className="font-semibold">
+                  Autorización de Administrador — Referencia coincidente en otro método
+                </p>
+                <p className="text-amber-900">
+                  La referencia <strong className="font-mono">{p.reference}</strong> ({METODO_LABELS[p.payment_type]}) también existe en la orden activa{" "}
+                  <strong>{p.duplicate_order_number}</strong> con método <strong>{otherLabel}</strong>.
+                </p>
+                <label className="flex items-start gap-2 pt-1 cursor-pointer font-medium">
+                  <input
+                    type="checkbox"
+                    checked={confirmVerifyCrossDup}
+                    onChange={(e) => setConfirmVerifyCrossDup(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-amber-500 accent-amber-700"
+                  />
+                  <span>
+                    Confirmo como administrador que verifiqué en banco que ambos pagos son reales e independientes.
+                  </span>
+                </label>
+              </div>
+            );
+          })()}
           <DialogFooter>
             <Button variant="outline" onClick={() => setPaymentAction(null)}>
               Cancelar
             </Button>
-            <Button onClick={handleVerifyPayment}>
-              <Check size={14} className="mr-2" />
-              Verificar
-            </Button>
+            {(() => {
+              const p = order.payments.find((x) => x.id === paymentAction?.paymentId);
+              const needsCrossConfirm = Boolean(p && isCrossMethodDup(p));
+              return (
+                <Button
+                  onClick={handleVerifyPayment}
+                  disabled={needsCrossConfirm && !confirmVerifyCrossDup}
+                >
+                  <Check size={14} className="mr-2" />
+                  Verificar
+                </Button>
+              );
+            })()}
           </DialogFooter>
         </DialogContent>
       </Dialog>

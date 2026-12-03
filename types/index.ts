@@ -319,6 +319,7 @@ export type PagoPaymentJSON = OrderPaymentJSON & {
   exchange_rate_id: string | null;
   exchange_rate: { rate_date: string; usd_to_ves: number } | null;
   duplicate_order_number: string | null;
+  duplicate_payment_type?: PaymentType | null;
 };
 
 export type PagoOrdenJSON = {

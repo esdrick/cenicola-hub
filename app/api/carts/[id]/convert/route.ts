@@ -244,6 +244,7 @@ export async function POST(request: NextRequest, { params }: Params) {
               reference_hash: hash,
               payment_type: pay.payment_type,
               status: { not: "rechazado" },
+              order: { status: { not: "cancelada" } },
             },
             include: { order: { select: { order_number: true } } },
           });
