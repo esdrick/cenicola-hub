@@ -187,15 +187,35 @@ export async function POST(
       )
     );
 
+    let emailSent = false;
+    let emailStatus: string | null = null;
+    let emailError: string | null = null;
+    let emailErrorCode: string | null = null;
+
     if (result.customerEmail) {
-      sendPaymentVerifiedEmail({
+      const emailResult = await sendPaymentVerifiedEmail({
         customerEmail: result.customerEmail,
         customerName: result.customerName,
         orderNumber: result.orderNumber,
-      }).catch(console.error);
+        orderId: params.orderId,
+        sentBy: auth.session.id,
+      });
+      emailSent = emailResult.ok && !emailResult.simulated;
+      emailStatus = emailResult.status;
+      emailError = emailResult.ok
+        ? null
+        : (emailResult.userMessage ?? emailResult.errorMessage ?? "Error al enviar el correo");
+      emailErrorCode = emailResult.errorCode ?? null;
     }
 
-    return NextResponse.json({ success: true, status: result.finalStatus });
+    return NextResponse.json({
+      success: true,
+      status: result.finalStatus,
+      emailSent,
+      emailStatus,
+      emailError,
+      emailErrorCode,
+    });
   } catch (err) {
     if (err instanceof VerifyDuplicateReferenceError) {
       return NextResponse.json(

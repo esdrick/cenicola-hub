@@ -93,6 +93,26 @@ enum TipoCierre {
   personalizado
 }
 
+enum EmailStatus {
+  sent
+  delivered
+  delivery_delayed
+  bounced
+  complained
+  quota_exceeded
+  failed
+  simulated
+}
+
+enum EmailType {
+  payment_verified
+  order_shipped
+  order_created
+  welcome
+  verification_pin
+  other
+}
+
 // ─── Models ──────────────────────────────────────────────────────────────────
 
 model User {
@@ -126,6 +146,7 @@ model User {
   carts                Cart[]
   cierres_generados    CierreTienda[]
   cortes_sistema       CierreSistema[]
+  email_logs           EmailLog[]          @relation("EmailLogSentBy")
 
   @@map("users")
 }
@@ -282,6 +303,7 @@ model Order {
   shipment             OrderShipment?
   inventory_movements  InventoryMovement[]
   receivables          AccountReceivable[]
+  email_logs           EmailLog[]
 
   @@map("orders")
 }
@@ -645,4 +667,30 @@ model PromoGroupCategory {
 
   @@unique([categoryId])
   @@map("promo_group_categories")
+}
+
+model EmailLog {
+  id              String      @id @default(uuid())
+  order_id        String?
+  resend_email_id String?     @unique
+  type            EmailType   @default(other)
+  to_email        String
+  subject         String
+  status          EmailStatus
+  error_code      String?
+  error_message   String?
+  sent_by         String?
+  delivered_at    DateTime?
+  bounced_at      DateTime?
+  last_event_at   DateTime?
+  created_at      DateTime    @default(now())
+  updated_at      DateTime    @updatedAt
+
+  order  Order? @relation(fields: [order_id], references: [id], onDelete: SetNull)
+  sender User?  @relation("EmailLogSentBy", fields: [sent_by], references: [id], onDelete: SetNull)
+
+  @@index([order_id])
+  @@index([status])
+  @@index([created_at])
+  @@map("email_logs")
 }

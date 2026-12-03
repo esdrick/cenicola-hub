@@ -2,7 +2,6 @@ import { redirect } from "next/navigation";
 import { getSession } from "@/lib/session";
 import { CartBuilder } from "@/components/shared/carritos/CartBuilder";
 import { BackToOrdersButton } from "@/components/shared/ordenes/BackToOrdersButton";
-import { ImportWhatsAppModal } from "@/components/shared/ordenes/ImportWhatsAppModal";
 
 export const dynamic = "force-dynamic";
 
@@ -21,12 +20,9 @@ export default async function NuevaOrdenPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <BackToOrdersButton />
-          <h1 className="text-2xl font-bold text-gray-900">Nueva orden</h1>
-        </div>
-        <ImportWhatsAppModal className="w-full sm:w-auto justify-center text-xs sm:text-sm px-3 py-2" />
+      <div>
+        <BackToOrdersButton />
+        <h1 className="text-2xl font-bold text-gray-900">Nueva orden</h1>
       </div>
       <CartBuilder
         cart={null}

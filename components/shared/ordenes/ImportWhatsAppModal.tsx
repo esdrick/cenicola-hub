@@ -470,10 +470,10 @@ export function ImportWhatsAppModal({ className }: { className?: string }) {
           </Button>
         }
       />
-      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-xl font-bold text-gray-900">
-            <MessageSquareText className="text-emerald-600" />
+      <DialogContent className="w-[calc(100%-2rem)] max-w-[calc(100%-2rem)] sm:max-w-2xl max-h-[90vh] overflow-y-auto overflow-x-hidden p-4 sm:p-6">
+        <DialogHeader className="pr-6">
+          <DialogTitle className="flex items-center gap-2 text-lg sm:text-xl font-bold text-gray-900">
+            <MessageSquareText className="text-emerald-600 shrink-0" />
             Importar Venta desde WhatsApp
           </DialogTitle>
           <DialogDescription>
@@ -489,14 +489,14 @@ export function ImportWhatsAppModal({ className }: { className?: string }) {
         )}
 
         {step === "input" ? (
-          <div className="space-y-4 py-2">
-            <div className="flex items-center justify-between gap-4">
-              <div className="space-y-1 flex-1">
+          <div className="space-y-4 py-2 min-w-0">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+              <div className="space-y-1 flex-1 min-w-0">
                 <Label htmlFor="channel" className="text-xs font-semibold uppercase tracking-wider text-gray-500">
                   Canal de la Venta
                 </Label>
                 <Select value={channel} onValueChange={(val) => { if (val) setChannel(val as "online" | "tienda"); }}>
-                  <SelectTrigger id="channel">
+                  <SelectTrigger id="channel" className="w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -509,7 +509,7 @@ export function ImportWhatsAppModal({ className }: { className?: string }) {
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="text-xs text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50 self-end mb-1"
+                className="text-xs text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50 self-start sm:self-end sm:mb-0.5"
                 onClick={() => setRawText(SAMPLE_WHATSAPP_MESSAGE)}
               >
                 <Sparkles size={14} className="mr-1" />
@@ -549,11 +549,11 @@ export function ImportWhatsAppModal({ className }: { className?: string }) {
             </div>
           </div>
         ) : (
-          <div className="space-y-6 py-2">
+          <div className="space-y-6 py-2 min-w-0">
             {/* Customer Summary Card */}
             {customer && (
-              <div className="rounded-lg border border-gray-200 bg-gray-50/50 p-4 space-y-3">
-                <div className="flex items-center justify-between">
+              <div className="rounded-lg border border-gray-200 bg-gray-50/50 p-3 sm:p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-gray-600">
                     <UserCheck size={15} className="text-emerald-600" /> Datos del Cliente Extraídos
                   </span>
@@ -775,7 +775,7 @@ export function ImportWhatsAppModal({ className }: { className?: string }) {
                           : null;
                         return (
                           <>
-                            <Label className="text-xs text-gray-500 flex items-center justify-between">
+                            <Label className="text-xs text-gray-500 flex flex-wrap items-center justify-between gap-1">
                               <span>
                                 Referencia Bancaria / Comprobante (Opcional)
                                 {refCfg?.hint ? ` — ${refCfg.hint}` : ""}
@@ -784,7 +784,7 @@ export function ImportWhatsAppModal({ className }: { className?: string }) {
                                 Si aún no ha pagado, déjalo en blanco
                               </span>
                             </Label>
-                            <div className="flex gap-2">
+                            <div className="flex flex-col sm:flex-row gap-2">
                               <Input
                                 value={customer.payment_reference || ""}
                                 maxLength={refCfg?.maxLength ?? 25}
@@ -931,9 +931,9 @@ export function ImportWhatsAppModal({ className }: { className?: string }) {
 
             {/* Products Table */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-gray-600">
-                  <ShoppingBag size={15} className="text-emerald-600" /> Productos Detectados ({items.length})
+                  <ShoppingBag size={15} className="text-emerald-600 shrink-0" /> Productos Detectados ({items.length})
                 </span>
                 <span className="text-sm font-semibold text-gray-900">
                   Total Oficial Catálogo: ${totalUsd.toFixed(2)} USD
@@ -943,9 +943,9 @@ export function ImportWhatsAppModal({ className }: { className?: string }) {
               <div className="space-y-3 max-h-60 overflow-y-auto pr-1">
                 {items.map((item, idx) => (
                   <div key={idx} className="p-3 rounded-md border border-gray-200 bg-white space-y-2 text-sm">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="font-semibold text-gray-900">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-gray-900 break-words">
                           {item.quantity}x {item.productName}
                         </div>
                         <div className="text-xs text-gray-500 flex flex-wrap items-center gap-2 mt-0.5">
@@ -957,7 +957,7 @@ export function ImportWhatsAppModal({ className }: { className?: string }) {
                         </div>
                       </div>
 
-                      <div>
+                      <div className="shrink-0">
                         {item.matchStatus === "deactivated" ? (
                           <Badge variant="outline" className="bg-amber-50 text-amber-800 border-amber-300 font-medium">
                             <AlertTriangle size={12} className="mr-1" /> Producto desactivado
@@ -985,15 +985,15 @@ export function ImportWhatsAppModal({ className }: { className?: string }) {
                     {/* Matched product indicator or variant selector */}
                     <div className="pt-2 border-t border-gray-100">
                       {item.matchedVariant ? (
-                        <div className="flex items-center justify-between text-xs bg-emerald-50/60 p-2 rounded text-emerald-900">
-                          <div>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs bg-emerald-50/60 p-2 rounded text-emerald-900">
+                          <div className="min-w-0 break-words">
                             <strong>Vinculado a:</strong> {item.matchedVariant.product_name} ({item.matchedVariant.size})
                             {item.matchedVariant.color ? ` - ${item.matchedVariant.color}` : ""}
                             <span className="ml-2 text-gray-500">Stock: {item.matchedVariant.stock} unds</span>
                           </div>
                           {item.candidateVariants && item.candidateVariants.length > 1 && (
                             <Select onValueChange={(val) => { if (typeof val === "string") handleSelectVariant(idx, val); }} value={item.matchedVariant.id}>
-                              <SelectTrigger className="h-7 text-xs w-44 bg-white">
+                              <SelectTrigger className="h-7 text-xs w-full sm:w-44 bg-white shrink-0">
                                 <SelectValue placeholder="Cambiar variante" />
                               </SelectTrigger>
                               <SelectContent>

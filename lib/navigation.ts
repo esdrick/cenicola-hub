@@ -13,6 +13,7 @@ import {
   UserCog,
   Store,
   Sparkles,
+  Mail,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { UserRole } from "@/app/generated/prisma/client";
@@ -26,7 +27,6 @@ export type NavItem = {
 const ADMIN_NAV: NavItem[] = [
   { label: "Dashboard",   href: "/dashboard",             icon: LayoutDashboard },
   { label: "Productos",   href: "/dashboard/productos",   icon: Package },
-  { label: "Promociones Web", href: "/dashboard/promociones", icon: Sparkles },
   { label: "Inventario",  href: "/dashboard/inventario",  icon: Boxes },
   { label: "Órdenes",     href: "/dashboard/ordenes",     icon: ShoppingCart },
   { label: "Clientes",    href: "/dashboard/clientes",    icon: Users },
@@ -34,6 +34,8 @@ const ADMIN_NAV: NavItem[] = [
   { label: "Embalaje",    href: "/dashboard/embalaje",    icon: PackageCheck },
   { label: "Finanzas",    href: "/dashboard/finanzas",    icon: BarChart3 },
   { label: "Cierre de Tienda", href: "/dashboard/cierre-tienda", icon: Store },
+  { label: "Promociones Web", href: "/dashboard/promociones", icon: Sparkles },
+  { label: "Correos",     href: "/dashboard/correos",     icon: Mail },
   { label: "Usuarios",    href: "/dashboard/usuarios",    icon: UserCog },
 ];
 

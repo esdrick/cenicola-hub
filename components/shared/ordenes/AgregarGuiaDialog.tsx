@@ -68,6 +68,7 @@ export function AgregarGuiaDialog({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [warningMsg, setWarningMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -79,6 +80,7 @@ export function AgregarGuiaDialog({
       setFotoPreview(null);
       setError(null);
       setSuccessMsg(null);
+      setWarningMsg(null);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -111,6 +113,7 @@ export function AgregarGuiaDialog({
   async function handleSubmit() {
     setError(null);
     setSuccessMsg(null);
+    setWarningMsg(null);
 
     const cleanTracking = trackingNumber.trim();
     const cleanEmail = customerEmail.trim();
@@ -148,17 +151,32 @@ export function AgregarGuiaDialog({
 
       if (data.emailSent) {
         setSuccessMsg("¡Guía guardada y correo enviado con éxito al cliente!");
+        setTimeout(() => {
+          setOpen(false);
+          if (onSuccess) onSuccess();
+          router.refresh();
+        }, 1500);
+      } else if (sendEmail && data.emailSimulated) {
+        setSuccessMsg("Guía guardada correctamente (correo simulado en modo desarrollo).");
+        setTimeout(() => {
+          setOpen(false);
+          if (onSuccess) onSuccess();
+          router.refresh();
+        }, 1500);
       } else if (sendEmail && !data.emailSent) {
-        setSuccessMsg("Guía guardada correctamente (El envío del correo quedó registrado en modo de pruebas).");
-      } else {
-        setSuccessMsg("Guía guardada correctamente.");
-      }
-
-      setTimeout(() => {
-        setOpen(false);
+        const reason =
+          data.emailError || "No se pudo enviar el correo al cliente. Revisa el panel de correos.";
+        setWarningMsg(`Guía guardada, pero el correo NO se envió: ${reason}`);
         if (onSuccess) onSuccess();
         router.refresh();
-      }, 1500);
+      } else {
+        setSuccessMsg("Guía guardada correctamente.");
+        setTimeout(() => {
+          setOpen(false);
+          if (onSuccess) onSuccess();
+          router.refresh();
+        }, 1500);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Error inesperado");
     } finally {
@@ -207,6 +225,15 @@ export function AgregarGuiaDialog({
             <Alert className="border-emerald-200 bg-emerald-50 text-emerald-800">
               <Check size={14} className="text-emerald-600" />
               <AlertDescription>{successMsg}</AlertDescription>
+            </Alert>
+          )}
+
+          {warningMsg && (
+            <Alert className="border-orange-300 bg-orange-50 text-orange-900">
+              <AlertCircle size={14} className="text-orange-600" />
+              <AlertDescription className="text-xs leading-relaxed">
+                {warningMsg}
+              </AlertDescription>
             </Alert>
           )}
 

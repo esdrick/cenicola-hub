@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useEffect, useRef } from "react";
+import { useState, useMemo, useEffect } from "react";
 import {
   Sparkles,
   ExternalLink,
@@ -21,6 +21,24 @@ import {
   Eye,
   X,
 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   THEME_PRESETS,
   PromoThemePreset,
@@ -32,6 +50,7 @@ import {
   type PromoSettingsInput,
 } from "@/lib/promotions-client";
 import { formatVenezuelaDateTime } from "@/lib/date-utils";
+import { cn } from "@/lib/utils";
 
 // ─── Utilidades de zona horaria (America/Caracas UTC-4) ────────────────────────
 
@@ -97,7 +116,6 @@ export type SerializedPromoSettings = {
   bannerSubtitle?: string | null;
   bannerCtaText?: string | null;
   discountsActive: boolean;
-  applyToWeb?: boolean;
   applyToOnline?: boolean;
   applyToStore?: boolean;
   startsAt?: string | null;
@@ -143,9 +161,6 @@ export function PromocionesClient({
   const [discountsActive, setDiscountsActive] = useState<boolean>(
     initialSettings?.discountsActive ?? false
   );
-  const [applyToWeb, setApplyToWeb] = useState<boolean>(
-    initialSettings?.applyToWeb ?? true
-  );
   const [applyToOnline, setApplyToOnline] = useState<boolean>(
     initialSettings?.applyToOnline ?? true
   );
@@ -165,10 +180,22 @@ export function PromocionesClient({
         id: g.id,
         name: g.name ?? "",
         categoryIds: g.categories ? g.categories.map((c) => c.categoryId) : [],
-        price3Divisa: g.price3Divisa !== null && g.price3Divisa !== undefined ? String(g.price3Divisa) : "",
-        price6Divisa: g.price6Divisa !== null && g.price6Divisa !== undefined ? String(g.price6Divisa) : "",
-        price3Bcv: g.price3Bcv !== null && g.price3Bcv !== undefined ? String(g.price3Bcv) : "",
-        price6Bcv: g.price6Bcv !== null && g.price6Bcv !== undefined ? String(g.price6Bcv) : "",
+        price3Divisa:
+          g.price3Divisa !== null && g.price3Divisa !== undefined
+            ? String(g.price3Divisa)
+            : "",
+        price6Divisa:
+          g.price6Divisa !== null && g.price6Divisa !== undefined
+            ? String(g.price6Divisa)
+            : "",
+        price3Bcv:
+          g.price3Bcv !== null && g.price3Bcv !== undefined
+            ? String(g.price3Bcv)
+            : "",
+        price6Bcv:
+          g.price6Bcv !== null && g.price6Bcv !== undefined
+            ? String(g.price6Bcv)
+            : "",
       }));
     }
     return [];
@@ -182,21 +209,6 @@ export function PromocionesClient({
     updatedBy: initialSettings?.updatedBy ?? null,
   });
 
-  const [savedSchedule, setSavedSchedule] = useState<{
-    discountsActive: boolean;
-    bannerActive: boolean;
-    startsAt: string | null;
-    endsAt: string | null;
-  }>({
-    discountsActive: initialSettings?.discountsActive ?? false,
-    bannerActive: initialSettings?.bannerActive ?? false,
-    startsAt: initialSettings?.startsAt ?? null,
-    endsAt: initialSettings?.endsAt ?? null,
-  });
-
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  const baselineSnapshotRef = useRef<string>("");
-
   const [isDirty, setIsDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -205,10 +217,6 @@ export function PromocionesClient({
 
   // Registro de estado guardado inicial para comparar isDirty
   const [baselineSnapshot, setBaselineSnapshot] = useState<string>("");
-
-  useEffect(() => {
-    baselineSnapshotRef.current = baselineSnapshot;
-  }, [baselineSnapshot]);
 
   useEffect(() => {
     const currentSnapshot = JSON.stringify({
@@ -220,7 +228,6 @@ export function PromocionesClient({
       bannerSubtitle,
       bannerCtaText,
       discountsActive,
-      applyToWeb,
       applyToOnline,
       applyToStore,
       startsAtLocal,
@@ -241,7 +248,6 @@ export function PromocionesClient({
     bannerSubtitle,
     bannerCtaText,
     discountsActive,
-    applyToWeb,
     applyToOnline,
     applyToStore,
     startsAtLocal,
@@ -257,94 +263,7 @@ export function PromocionesClient({
     return () => clearTimeout(timer);
   }, [toast]);
 
-  // Actualizar reloj local cuando llega la fecha de inicio programada
-  useEffect(() => {
-    const startsAtUtc = caracasInputValueToUtcIso(startsAtLocal);
-    if (!startsAtUtc) return;
-    const targetMs = new Date(startsAtUtc).getTime();
-    if (isNaN(targetMs)) return;
-    const delayMs = targetMs - Date.now();
-    if (delayMs <= 0 || delayMs > 2_147_483_647) return;
-
-    const timer = setTimeout(() => {
-      setNowMs(Date.now());
-    }, delayMs + 500);
-    return () => clearTimeout(timer);
-  }, [startsAtLocal]);
-
-  // Desactivación automática en vivo cuando se cumple la fecha/hora de fin guardada
-  useEffect(() => {
-    if (
-      !savedSchedule.endsAt ||
-      (!savedSchedule.discountsActive && !savedSchedule.bannerActive)
-    ) {
-      return;
-    }
-
-    const targetMs = new Date(savedSchedule.endsAt).getTime();
-    if (isNaN(targetMs)) return;
-
-    let cancelled = false;
-    const MAX_CLIENT_TIMEOUT_MS = 2_147_483_647;
-    const delayMs = Math.max(0, targetMs - Date.now() + 1000);
-
-    const timer = setTimeout(async () => {
-      if (cancelled) return;
-      if (Date.now() < targetMs) {
-        setNowMs(Date.now());
-        return;
-      }
-
-      try {
-        // Llamar al servidor para persistir el apagado en BD y revalidar la tienda web
-        await fetch("/api/promociones", { cache: "no-store" });
-      } catch {
-        // Si falla la red momentáneamente, igual reflejamos el vencimiento localmente
-      }
-
-      if (cancelled) return;
-
-      setDiscountsActive(false);
-      setBannerActive(false);
-      setSavedSchedule((prev) => ({
-        ...prev,
-        discountsActive: false,
-        bannerActive: false,
-      }));
-      setNowMs(Date.now());
-
-      if (baselineSnapshotRef.current) {
-        try {
-          const parsed = JSON.parse(baselineSnapshotRef.current);
-          parsed.discountsActive = false;
-          parsed.bannerActive = false;
-          setBaselineSnapshot(JSON.stringify(parsed));
-        } catch {
-          // Ignorar si no se pudo parsear el snapshot previo
-        }
-      }
-
-      setToast({
-        type: "info",
-        title: "Tiempo programado finalizado",
-        message:
-          "Los interruptores de descuentos y banner se desactivaron automáticamente y se quitaron de la tienda web.",
-      });
-    }, Math.min(delayMs, MAX_CLIENT_TIMEOUT_MS));
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [
-    savedSchedule.endsAt,
-    savedSchedule.discountsActive,
-    savedSchedule.bannerActive,
-    nowMs,
-  ]);
-
   // ─── Mapa de categorías asignadas a otros grupos ───────────────────────────
-  // Para deshabilitar en el selector: normalizedType -> groupIndex
   const categoryToGroupMap = useMemo(() => {
     const map = new Map<string, { groupIndex: number; groupName: string }>();
     groups.forEach((g, idx) => {
@@ -364,36 +283,14 @@ export function PromocionesClient({
   const statusBadge = useMemo(() => {
     const startsAtUtc = caracasInputValueToUtcIso(startsAtLocal);
     const endsAtUtc = caracasInputValueToUtcIso(endsAtLocal);
-    return getPromoStatusBadge(
-      {
-        bannerActive,
-        discountsActive,
-        applyToWeb,
-        applyToOnline,
-        applyToStore,
-        startsAt: startsAtUtc,
-        endsAt: endsAtUtc,
-      },
-      new Date(nowMs)
-    );
-  }, [
-    bannerActive,
-    discountsActive,
-    applyToWeb,
-    applyToOnline,
-    applyToStore,
-    startsAtLocal,
-    endsAtLocal,
-    nowMs,
-  ]);
+    return getPromoStatusBadge({
+      bannerActive,
+      discountsActive,
+      startsAt: startsAtUtc,
+      endsAt: endsAtUtc,
+    });
+  }, [bannerActive, discountsActive, startsAtLocal, endsAtLocal]);
 
-  const isEndsAtExpired = useMemo(() => {
-    const endsAtUtc = caracasInputValueToUtcIso(endsAtLocal);
-    if (!endsAtUtc) return false;
-    return new Date(endsAtUtc).getTime() <= nowMs;
-  }, [endsAtLocal, nowMs]);
-
-  // Tema actual seleccionado
   const currentTheme = THEME_PRESETS[themePreset] || THEME_PRESETS.generico;
 
   // ─── Manejo de Grupos ──────────────────────────────────────────────────────
@@ -457,7 +354,6 @@ export function PromocionesClient({
 
   // ─── Guardado y Confirmación ───────────────────────────────────────────────
   function handleSaveClick() {
-    // Si la configuración va a ACTIVAR los descuentos ahora mismo, pedimos confirmación
     const startsAtUtc = caracasInputValueToUtcIso(startsAtLocal);
     const endsAtUtc = caracasInputValueToUtcIso(endsAtLocal);
     const willBeActiveNow = isPromoDiscountsActive({
@@ -466,11 +362,10 @@ export function PromocionesClient({
       endsAt: endsAtUtc,
     });
 
-    // Estado guardado previo
     const wasActivePreviously = isPromoDiscountsActive({
-      discountsActive: savedSchedule.discountsActive,
-      startsAt: savedSchedule.startsAt,
-      endsAt: savedSchedule.endsAt,
+      discountsActive: initialSettings?.discountsActive ?? false,
+      startsAt: initialSettings?.startsAt ?? null,
+      endsAt: initialSettings?.endsAt ?? null,
     });
 
     if (willBeActiveNow && !wasActivePreviously) {
@@ -497,7 +392,6 @@ export function PromocionesClient({
       bannerSubtitle: bannerSubtitle || null,
       bannerCtaText: bannerCtaText || null,
       discountsActive,
-      applyToWeb,
       applyToOnline,
       applyToStore,
       startsAt: startsAtUtc,
@@ -532,7 +426,6 @@ export function PromocionesClient({
         return;
       }
 
-      // Éxito: actualizamos estado base
       const newSnapshot = JSON.stringify({
         campaignName,
         themePreset,
@@ -542,7 +435,6 @@ export function PromocionesClient({
         bannerSubtitle,
         bannerCtaText,
         discountsActive,
-        applyToWeb,
         applyToOnline,
         applyToStore,
         startsAtLocal,
@@ -551,13 +443,6 @@ export function PromocionesClient({
       });
       setBaselineSnapshot(newSnapshot);
       setIsDirty(false);
-      setSavedSchedule({
-        discountsActive,
-        bannerActive,
-        startsAt: startsAtUtc,
-        endsAt: endsAtUtc,
-      });
-      setNowMs(Date.now());
       setLastSaved({
         updatedAt: new Date().toISOString(),
         updatedBy: currentUserName,
@@ -568,12 +453,14 @@ export function PromocionesClient({
 
       setToast({
         type: "success",
-        title: "¡Configuración guardada!",
+        title: "Configuración guardada",
         message: revalidateMsg,
       });
     } catch (err: unknown) {
       const message =
-        err instanceof Error ? err.message : "Error al comunicarse con el servidor.";
+        err instanceof Error
+          ? err.message
+          : "Error al comunicarse con el servidor.";
       setToast({
         type: "error",
         title: "Error de conexión",
@@ -609,7 +496,9 @@ export function PromocionesClient({
       window.open(data.previewUrl, "_blank", "noopener,noreferrer");
     } catch (err: unknown) {
       const message =
-        err instanceof Error ? err.message : "Error al generar la URL de vista previa.";
+        err instanceof Error
+          ? err.message
+          : "Error al generar la URL de vista previa.";
       setToast({
         type: "error",
         title: "Error de vista previa",
@@ -621,10 +510,10 @@ export function PromocionesClient({
   }
 
   return (
-    <div className="space-y-6 pb-20">
+    <div className="mx-auto max-w-6xl space-y-5 pb-24 sm:space-y-6">
       {/* ─── TOAST FLOTANTE ──────────────────────────────────────────────── */}
       {toast && (
-        <div className="fixed bottom-6 right-6 z-50 flex max-w-md items-start gap-3 rounded-xl border border-gray-200 bg-white p-4 shadow-2xl transition-all animate-in slide-in-from-bottom-5">
+        <div className="fixed bottom-20 left-4 right-4 z-50 flex items-start gap-3 rounded-xl border border-gray-200 bg-white p-4 shadow-xl sm:bottom-6 sm:left-auto sm:right-6 sm:w-full sm:max-w-md">
           {toast.type === "success" && (
             <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
           )}
@@ -634,172 +523,137 @@ export function PromocionesClient({
           {toast.type === "info" && (
             <Info className="mt-0.5 h-5 w-5 shrink-0 text-blue-600" />
           )}
-          <div className="flex-1 text-sm">
+          <div className="min-w-0 flex-1 text-sm">
             <h4 className="font-semibold text-gray-900">{toast.title}</h4>
             <p className="mt-0.5 text-gray-600">{toast.message}</p>
           </div>
           <button
+            type="button"
             onClick={() => setToast(null)}
             className="rounded p-1 text-gray-400 hover:text-gray-600"
+            aria-label="Cerrar aviso"
           >
             <X size={15} />
           </button>
         </div>
       )}
 
-      {/* ─── MODAL DE CONFIRMACIÓN DE ACTIVACIÓN ─────────────────────────── */}
-      {showConfirmModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm animate-in fade-in">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
-            <div className="flex items-center gap-3 text-amber-600">
-              <div className="rounded-full bg-amber-100 p-2.5">
-                <AlertCircle className="h-6 w-6" />
-              </div>
-              <h3 className="text-lg font-bold text-gray-900">
-                ¿Activar descuentos ahora?
-              </h3>
-            </div>
-            <p className="mt-3 text-sm text-gray-600">
-              Los clientes verán los precios promocionales de inmediato en la tienda web. ¿Deseas continuar y guardar los cambios?
-            </p>
-            <div className="mt-6 flex justify-end gap-3">
-              <button
-                type="button"
-                onClick={() => setShowConfirmModal(false)}
-                className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={executeSave}
-                disabled={saving}
-                className="flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700"
-              >
-                {saving ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Check className="h-4 w-4" />
-                )}
-                Sí, activar y guardar
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ─── A) CABECERA DE ESTADO Y ACCIONES PRINCIPALES ─────────────────── */}
-      <div className="flex flex-col gap-4 rounded-2xl border border-gray-200 bg-white p-6 shadow-sm md:flex-row md:items-center md:justify-between">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-2xl font-black tracking-tight text-gray-900">
-              Promociones Web
-            </h1>
-            <span
-              suppressHydrationWarning
-              className={`inline-flex items-center rounded-full px-3.5 py-1 text-xs font-black tracking-wide uppercase ${statusBadge.badgeClass}`}
-            >
-              {statusBadge.label}
-            </span>
-          </div>
-          <p suppressHydrationWarning className="text-sm text-gray-500">
-            {statusBadge.description}
+      {/* ─── DIÁLOGO DE CONFIRMACIÓN DE ACTIVACIÓN ───────────────────────── */}
+      <Dialog open={showConfirmModal} onOpenChange={setShowConfirmModal}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-gray-900">
+              <AlertCircle className="h-5 w-5 text-amber-600" />
+              ¿Activar descuentos ahora?
+            </DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-gray-600">
+            Los clientes verán los precios promocionales de inmediato. ¿Deseas
+            continuar y guardar los cambios?
           </p>
-          {lastSaved.updatedAt && (
-            <p suppressHydrationWarning className="text-xs text-gray-400">
-              Último guardado:{" "}
-              {formatVenezuelaDateTime(lastSaved.updatedAt).replace(/[\u00a0\u202f]/g, " ")}{" "}
-              {lastSaved.updatedBy ? `por ${lastSaved.updatedBy}` : ""}
-            </p>
-          )}
-        </div>
+          <DialogFooter className="mt-2 flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setShowConfirmModal(false)}
+              className="w-full sm:w-auto"
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              onClick={executeSave}
+              disabled={saving}
+              className="w-full bg-emerald-600 text-white hover:bg-emerald-700 sm:w-auto"
+            >
+              {saving ? (
+                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+              ) : (
+                <Check className="mr-1.5 h-4 w-4" />
+              )}
+              Sí, activar y guardar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
-        {/* Acciones principales */}
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={handlePreviewClick}
-            disabled={previewLoading}
-            className={`flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-semibold transition-all ${
-              isDirty
-                ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
-                : "border-gray-300 bg-white text-gray-700 hover:bg-gray-50 shadow-sm"
-            }`}
-            title={
-              isDirty
-                ? "Guarda primero para previsualizar los cambios"
-                : "Abre la tienda web con el token de vista previa de 2 horas"
-            }
-          >
-            {previewLoading ? (
-              <Loader2 className="h-4 w-4 animate-spin text-gray-600" />
-            ) : (
-              <ExternalLink className="h-4 w-4" />
+      {/* ─── A) CABECERA DE PÁGINA Y ESTADO ──────────────────────────────── */}
+      <div className="min-w-0 space-y-1.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h1 className="text-2xl font-bold text-gray-900">
+            Promociones Web
+          </h1>
+          <span
+            suppressHydrationWarning
+            className={cn(
+              "inline-flex items-center rounded-full border px-3 py-0.5 text-[11px] font-bold uppercase tracking-wide",
+              statusBadge.badgeClass
             )}
-            Vista previa en la tienda
-          </button>
-
-          <button
-            type="button"
-            onClick={handleSaveClick}
-            disabled={saving}
-            className="flex items-center gap-2 rounded-lg bg-gray-900 px-5 py-2.5 text-sm font-semibold text-white shadow-md hover:bg-black transition-all disabled:opacity-50"
           >
-            {saving ? (
-              <Loader2 className="h-4 w-4 animate-spin text-white" />
-            ) : (
-              <Save className="h-4 w-4" />
-            )}
-            Guardar cambios
-          </button>
+            {statusBadge.label}
+          </span>
         </div>
+        <p suppressHydrationWarning className="text-sm text-gray-500">
+          {statusBadge.description}
+        </p>
+        {lastSaved.updatedAt && (
+          <p suppressHydrationWarning className="text-xs text-gray-400">
+            Último guardado:{" "}
+            {formatVenezuelaDateTime(lastSaved.updatedAt).replace(
+              /[\u00a0\u202f]/g,
+              " "
+            )}{" "}
+            {lastSaved.updatedBy ? `por ${lastSaved.updatedBy}` : ""}
+          </p>
+        )}
       </div>
 
       {isDirty && (
-        <div className="flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-2.5 text-sm text-amber-800">
-          <div className="flex items-center gap-2">
-            <AlertCircle size={16} className="text-amber-600 shrink-0" />
-            <span>Tienes modificaciones sin guardar en la promoción.</span>
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800 sm:text-sm">
+          <div className="flex min-w-0 items-center gap-2">
+            <AlertCircle size={15} className="shrink-0 text-amber-600" />
+            <span className="truncate">
+              Tienes modificaciones sin guardar.
+            </span>
           </div>
-          <span className="text-xs font-semibold uppercase tracking-wider text-amber-700">
-            No guardado
+          <span className="shrink-0 rounded bg-amber-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-800">
+            Sin guardar
           </span>
         </div>
       )}
 
-      {/* ─── GRID DE CONFIGURACIÓN ───────────────────────────────────────── */}
-      <div className="grid gap-6 lg:grid-cols-2">
+      {/* ─── GRID PRINCIPAL: CAMPAÑA + DESCUENTOS ────────────────────────── */}
+      <div className="grid gap-5 lg:grid-cols-2 lg:gap-6">
         {/* ─── B) TARJETA "CAMPAÑA" ─────────────────────────────────────── */}
-        <div className="flex flex-col rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
-          <div className="mb-4 flex items-center gap-2 border-b border-gray-100 pb-3">
-            <Sparkles className="h-5 w-5 text-gray-700" />
-            <h2 className="text-base font-bold text-gray-900">
-              Campaña y Preset Visual
-            </h2>
-          </div>
+        <Card className="min-w-0">
+          <CardHeader className="border-b border-gray-100 pb-3">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Sparkles className="h-4 w-4 text-gray-600" />
+              Campaña y tema visual
+            </CardTitle>
+            <CardDescription>
+              Define el nombre interno, los colores de la campaña y la etiqueta
+              en los productos.
+            </CardDescription>
+          </CardHeader>
 
-          <div className="space-y-4">
-            <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-gray-600">
-                Nombre de la Campaña *
-              </label>
-              <input
-                type="text"
+          <CardContent className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="promo-campaign-name">Nombre de la campaña *</Label>
+              <Input
+                id="promo-campaign-name"
                 value={campaignName}
                 onChange={(e) => setCampaignName(e.target.value)}
-                placeholder="Ej. Black Friday 2026, Especial San Valentín"
-                className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2 text-sm text-gray-900 shadow-sm focus:border-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900"
+                placeholder="Ej. Black Friday 2026"
               />
-              <p className="mt-1 text-xs text-gray-400">
-                Nombre identificativo para reportes y auditoría del Hub.
+              <p className="text-xs text-gray-400">
+                Se guarda en los pedidos para los reportes del Hub.
               </p>
             </div>
 
-            <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-gray-600">
-                Tema Visual
-              </label>
-              <div className="mt-2 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label>Tema visual</Label>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {Object.values(THEME_PRESETS).map((preset) => {
                   const isSelected = themePreset === preset.id;
                   return (
@@ -807,28 +661,28 @@ export function PromocionesClient({
                       key={preset.id}
                       type="button"
                       onClick={() => setThemePreset(preset.id)}
-                      className={`flex flex-col items-start rounded-xl border p-3 text-left transition-all ${
+                      className={cn(
+                        "flex flex-col items-start rounded-lg border p-3 text-left transition-colors",
                         isSelected
-                          ? "border-gray-900 bg-gray-50/80 shadow-sm ring-1 ring-gray-900"
-                          : "border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50/40"
-                      }`}
+                          ? "border-gray-900 bg-gray-50 ring-1 ring-gray-900"
+                          : "border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50/50"
+                      )}
                     >
-                      <div className="flex w-full items-center justify-between">
-                        <span className="text-sm font-bold text-gray-900">
+                      <div className="flex w-full items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-gray-900">
                           {preset.name}
                         </span>
-                        {/* Muestra de color (swatch) */}
-                        <div className="flex items-center gap-1">
+                        <div className="flex shrink-0 items-center gap-1">
                           {preset.swatchColors.map((hex, sIdx) => (
                             <span
                               key={sIdx}
-                              className="h-3.5 w-3.5 rounded-full border border-black/10 shadow-inner"
+                              className="h-3.5 w-3.5 rounded-full border border-black/15"
                               style={{ backgroundColor: hex }}
                             />
                           ))}
                         </div>
                       </div>
-                      <span className="mt-1 text-[11px] text-gray-500 line-clamp-2">
+                      <span className="mt-1 line-clamp-2 text-xs text-gray-500">
                         {preset.description}
                       </span>
                     </button>
@@ -837,686 +691,830 @@ export function PromocionesClient({
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-gray-600">
-                Texto de la Etiqueta de Producto *
-              </label>
-              <div className="mt-1.5 flex items-center gap-3">
-                <input
-                  type="text"
+            <div className="space-y-1.5">
+              <Label htmlFor="promo-badge-text">
+                Texto de la etiqueta en productos *
+              </Label>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <Input
+                  id="promo-badge-text"
                   value={badgeText}
                   onChange={(e) => setBadgeText(e.target.value)}
-                  placeholder="Ej. Black Friday, 30% OFF, Oferta"
-                  className="w-full rounded-lg border border-gray-300 px-3.5 py-2 text-sm text-gray-900 shadow-sm focus:border-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900"
+                  placeholder="Ej. Black Friday, Oferta"
+                  className="flex-1"
                 />
-                <div className="shrink-0">
+                <div className="flex items-center gap-2 sm:shrink-0">
+                  <span className="text-xs text-gray-400 sm:hidden">
+                    Vista previa:
+                  </span>
                   <span
-                    className={`inline-block rounded-md px-2.5 py-1 text-xs shadow-sm ${currentTheme.badgePreviewClass}`}
+                    className={cn(
+                      "inline-block rounded-md px-2.5 py-1 text-xs shadow-sm",
+                      currentTheme.badgePreviewClass
+                    )}
                   >
                     {badgeText || "Etiqueta"}
                   </span>
                 </div>
               </div>
-              <p className="mt-1 text-xs text-gray-400">
-                Esta etiqueta aparecerá sobre las fotos de los productos en promoción.
-              </p>
             </div>
-          </div>
-        </div>
+          </CardContent>
+        </Card>
 
         {/* ─── D) TARJETA "DESCUENTOS" ───────────────────────────────────── */}
-        <div className="flex flex-col rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
-          <div className="mb-4 flex items-center gap-2 border-b border-gray-100 pb-3">
-            <DollarSign className="h-5 w-5 text-gray-700" />
-            <h2 className="text-base font-bold text-gray-900">
-              Vigencia y Activación de Descuentos
-            </h2>
-          </div>
+        <Card className="min-w-0">
+          <CardHeader className="border-b border-gray-100 pb-3">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <DollarSign className="h-4 w-4 text-gray-600" />
+              Vigencia y canales de descuento
+            </CardTitle>
+            <CardDescription>
+              Controla cuándo y en qué canales aplican los precios
+              promocionales.
+            </CardDescription>
+          </CardHeader>
 
-          <div className="space-y-5">
+          <CardContent className="space-y-4">
             {/* Switch descuentosActive */}
-            <div className="flex items-center justify-between rounded-xl bg-gray-50 p-4 border border-gray-100">
-              <div className="space-y-0.5 pr-4">
-                <span className="text-sm font-bold text-gray-900">
-                  Interruptor General de Descuentos
-                </span>
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-gray-200 bg-gray-50/70 p-3.5">
+              <div className="min-w-0 space-y-0.5">
+                <Label
+                  htmlFor="promo-discounts-switch"
+                  className="cursor-pointer font-semibold text-gray-900"
+                >
+                  Descuentos activos
+                </Label>
                 <p className="text-xs text-gray-500">
-                  Si está apagado, ningún descuento promocional aplicará, aunque las fechas coincidan.
+                  Si está apagado, no aplica ningún descuento aunque las fechas
+                  coincidan.
                 </p>
               </div>
-              <label className="relative inline-flex cursor-pointer items-center">
-                <input
-                  type="checkbox"
-                  checked={discountsActive}
-                  onChange={(e) => setDiscountsActive(e.target.checked)}
-                  className="peer sr-only"
-                />
-                <div className="peer h-6 w-11 rounded-full bg-gray-200 after:absolute after:top-[2px] after:left-[2px] after:h-5 after:w-5 after:rounded-full after:border after:border-gray-300 after:bg-white after:transition-all after:content-[''] peer-checked:bg-emerald-600 peer-checked:after:translate-x-full peer-checked:after:border-white peer-focus:outline-none"></div>
-              </label>
+              <Switch
+                id="promo-discounts-switch"
+                checked={discountsActive}
+                onCheckedChange={setDiscountsActive}
+              />
             </div>
 
             {/* Canales donde aplica */}
-            <div className="space-y-3 rounded-xl border border-gray-100 bg-gray-50/70 p-4">
-              <span className="block text-xs font-bold uppercase tracking-wider text-gray-600">
-                Canales donde aplica el descuento
-              </span>
-              <div className="space-y-3">
-                <div className="flex items-center justify-between gap-3 text-xs text-gray-700">
-                  <div>
-                    <span className="font-semibold text-gray-800">
-                      Tienda Web
+            <div className="space-y-2.5 rounded-lg border border-gray-200 bg-white p-3.5">
+              <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+                Canales donde aplica
+              </p>
+
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2">
+                    <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded bg-gray-900 text-white">
+                      <Check size={11} />
                     </span>
-                    <p className="text-[11px] text-gray-500">
-                      Aplica los precios promocionales en el catálogo y checkout de la tienda web.
-                    </p>
+                    <span className="font-medium text-gray-900">Tienda Web</span>
                   </div>
-                  <label className="relative inline-flex shrink-0 cursor-pointer items-center">
-                    <input
-                      type="checkbox"
-                      checked={applyToWeb}
-                      onChange={(e) => setApplyToWeb(e.target.checked)}
-                      className="peer sr-only"
-                    />
-                    <div className="peer h-5 w-9 rounded-full bg-gray-200 after:absolute after:top-[2px] after:left-[2px] after:h-4 after:w-4 after:rounded-full after:border after:border-gray-300 after:bg-white after:transition-all after:content-[''] peer-checked:bg-emerald-600 peer-checked:after:translate-x-full peer-checked:after:border-white peer-focus:outline-none"></div>
-                  </label>
+                  <span className="rounded bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-600">
+                    Siempre incluido
+                  </span>
                 </div>
 
-                <div className="flex items-center justify-between gap-3 text-xs text-gray-700">
-                  <div>
-                    <span className="font-semibold text-gray-800">
+                <label className="flex cursor-pointer items-start gap-2.5 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={applyToOnline}
+                    onChange={(e) => setApplyToOnline(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 rounded border-gray-300 text-gray-900 focus:ring-gray-900"
+                  />
+                  <div className="min-w-0">
+                    <span className="font-medium text-gray-900">
                       Hub — Ventas Online / WhatsApp
                     </span>
                     <p className="text-[11px] text-gray-500">
-                      Aplica al registrar pedidos de WhatsApp y carritos del canal online.
+                      Aplica al registrar pedidos de WhatsApp y carritos online.
                     </p>
                   </div>
-                  <label className="relative inline-flex shrink-0 cursor-pointer items-center">
-                    <input
-                      type="checkbox"
-                      checked={applyToOnline}
-                      onChange={(e) => setApplyToOnline(e.target.checked)}
-                      className="peer sr-only"
-                    />
-                    <div className="peer h-5 w-9 rounded-full bg-gray-200 after:absolute after:top-[2px] after:left-[2px] after:h-4 after:w-4 after:rounded-full after:border after:border-gray-300 after:bg-white after:transition-all after:content-[''] peer-checked:bg-emerald-600 peer-checked:after:translate-x-full peer-checked:after:border-white peer-focus:outline-none"></div>
-                  </label>
-                </div>
+                </label>
 
-                <div className="flex items-center justify-between gap-3 text-xs text-gray-700">
-                  <div>
-                    <span className="font-semibold text-gray-800">
+                <label className="flex cursor-pointer items-start gap-2.5 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={applyToStore}
+                    onChange={(e) => setApplyToStore(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 rounded border-gray-300 text-gray-900 focus:ring-gray-900"
+                  />
+                  <div className="min-w-0">
+                    <span className="font-medium text-gray-900">
                       Hub — Tienda Física
                     </span>
                     <p className="text-[11px] text-gray-500">
                       Aplica también en ventas presenciales (vendedora tienda).
                     </p>
                   </div>
-                  <label className="relative inline-flex shrink-0 cursor-pointer items-center">
-                    <input
-                      type="checkbox"
-                      checked={applyToStore}
-                      onChange={(e) => setApplyToStore(e.target.checked)}
-                      className="peer sr-only"
-                    />
-                    <div className="peer h-5 w-9 rounded-full bg-gray-200 after:absolute after:top-[2px] after:left-[2px] after:h-4 after:w-4 after:rounded-full after:border after:border-gray-300 after:bg-white after:transition-all after:content-[''] peer-checked:bg-emerald-600 peer-checked:after:translate-x-full peer-checked:after:border-white peer-focus:outline-none"></div>
-                  </label>
-                </div>
+                </label>
               </div>
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-gray-600">
-                  Fecha y Hora de Inicio (Caracas)
-                </label>
-                <input
+            {/* Fechas opcionales */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="min-w-0 space-y-1.5">
+                <Label htmlFor="promo-starts-at">
+                  Inicio opcional (Caracas)
+                </Label>
+                <Input
+                  id="promo-starts-at"
                   type="datetime-local"
                   value={startsAtLocal}
                   onChange={(e) => setStartsAtLocal(e.target.value)}
-                  className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2 text-sm text-gray-900 shadow-sm focus:border-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900"
+                  className="w-full max-w-full"
                 />
                 {startsAtLocal && (
                   <button
                     type="button"
                     onClick={() => setStartsAtLocal("")}
-                    className="mt-1 text-xs text-red-500 hover:underline"
+                    className="text-xs text-red-600 hover:underline"
                   >
-                    Limpiar inicio
+                    Limpiar fecha de inicio
                   </button>
                 )}
               </div>
 
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-gray-600">
-                  Fecha y Hora de Fin (Caracas)
-                </label>
-                <input
+              <div className="min-w-0 space-y-1.5">
+                <Label htmlFor="promo-ends-at">Fin opcional (Caracas)</Label>
+                <Input
+                  id="promo-ends-at"
                   type="datetime-local"
                   value={endsAtLocal}
                   onChange={(e) => setEndsAtLocal(e.target.value)}
-                  className={`mt-1.5 w-full rounded-lg border px-3.5 py-2 text-sm text-gray-900 shadow-sm focus:outline-none focus:ring-1 ${
-                    isEndsAtExpired
-                      ? "border-amber-400 bg-amber-50/40 focus:border-amber-500 focus:ring-amber-500"
-                      : "border-gray-300 focus:border-gray-900 focus:ring-gray-900"
-                  }`}
+                  className="w-full max-w-full"
                 />
                 {endsAtLocal && (
                   <button
                     type="button"
                     onClick={() => setEndsAtLocal("")}
-                    className="mt-1 text-xs text-red-500 hover:underline"
+                    className="text-xs text-red-600 hover:underline"
                   >
-                    Limpiar fin
+                    Limpiar fecha de fin
                   </button>
                 )}
               </div>
             </div>
 
-            {isEndsAtExpired && (
-              <div className="flex flex-col gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-900 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex items-start gap-2">
-                  <AlertCircle size={16} className="mt-0.5 shrink-0 text-amber-600" />
-                  <p className="font-semibold">
-                    La fecha de fin ya pasó: bórrala o cámbiala para volver a activar
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setEndsAtLocal("")}
-                  className="shrink-0 self-start rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 sm:self-auto"
-                >
-                  Borrar fecha de fin
-                </button>
-              </div>
-            )}
-
-            <div className="rounded-xl border border-blue-100 bg-blue-50/70 p-3.5 text-xs text-blue-800">
-              <div className="flex items-start gap-2">
-                <Info size={16} className="mt-0.5 shrink-0 text-blue-600" />
-                <div>
-                  <p className="font-semibold">
-                    Regla de fechas opcionales:
-                  </p>
-                  <p className="mt-0.5">
-                    Si dejas las fechas vacías, los interruptores mandan de forma manual hasta que los apagues. Si defines fecha y hora de fin, al cumplirse se desactivarán automáticamente los descuentos y el banner en la tienda web (hora de Venezuela, UTC-4).
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* ─── C) TARJETA "BANNER WEB" Y PREVISUALIZACIÓN EN VIVO ────────────── */}
-      <div className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
-        <div className="mb-4 flex items-center justify-between border-b border-gray-100 pb-3">
-          <div className="flex items-center gap-2">
-            <Megaphone className="h-5 w-5 text-gray-700" />
-            <h2 className="text-base font-bold text-gray-900">
-              Banner Informativo Web
-            </h2>
-          </div>
-          {/* Switch bannerActive */}
-          <div className="flex items-center gap-2.5">
-            <span className="text-xs font-bold uppercase tracking-wider text-gray-500">
-              {bannerActive ? "Banner Activo" : "Banner Oculto"}
-            </span>
-            <label className="relative inline-flex cursor-pointer items-center">
-              <input
-                type="checkbox"
-                checked={bannerActive}
-                onChange={(e) => setBannerActive(e.target.checked)}
-                className="peer sr-only"
-              />
-              <div className="peer h-6 w-11 rounded-full bg-gray-200 after:absolute after:top-[2px] after:left-[2px] after:h-5 after:w-5 after:rounded-full after:border after:border-gray-300 after:bg-white after:transition-all after:content-[''] peer-checked:bg-blue-600 peer-checked:after:translate-x-full peer-checked:after:border-white peer-focus:outline-none"></div>
-            </label>
-          </div>
-        </div>
-
-        <div className="grid gap-6 md:grid-cols-3">
-          <div>
-            <label className="block text-xs font-bold uppercase tracking-wider text-gray-600">
-              Título del Banner {bannerActive && "*"}
-            </label>
-            <input
-              type="text"
-              value={bannerTitle}
-              onChange={(e) => setBannerTitle(e.target.value)}
-              placeholder="Ej. ¡Semana Black Friday Cenicola!"
-              className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2 text-sm text-gray-900 shadow-sm focus:border-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-bold uppercase tracking-wider text-gray-600">
-              Subtítulo (Opcional)
-            </label>
-            <input
-              type="text"
-              value={bannerSubtitle}
-              onChange={(e) => setBannerSubtitle(e.target.value)}
-              placeholder="Ej. Precios al mayor a partir de 3 piezas."
-              className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2 text-sm text-gray-900 shadow-sm focus:border-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-bold uppercase tracking-wider text-gray-600">
-              Texto del Botón (CTA)
-            </label>
-            <input
-              type="text"
-              value={bannerCtaText}
-              onChange={(e) => setBannerCtaText(e.target.value)}
-              placeholder="Ej. Ver ofertas, Comprar ahora"
-              className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2 text-sm text-gray-900 shadow-sm focus:border-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900"
-            />
-          </div>
-        </div>
-
-        {/* Previsualización en vivo del banner */}
-        <div className="mt-6 border-t border-gray-100 pt-5">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-gray-500">
-              <Eye size={14} />
-              Previsualización en vivo en la tienda web
-            </span>
-            <span className="text-xs text-gray-400">
-              Estilo: {currentTheme.name}
-            </span>
-          </div>
-
-          <div
-            className={`relative overflow-hidden rounded-2xl border p-6 transition-all duration-300 ${currentTheme.bannerContainerClass}`}
-          >
-            <div className="flex flex-col items-center justify-between gap-4 text-center sm:flex-row sm:text-left">
-              <div className="space-y-1">
-                <div className="flex items-center justify-center gap-2 sm:justify-start">
-                  <span
-                    className={`inline-block rounded-md px-2 py-0.5 text-[11px] ${currentTheme.badgePreviewClass}`}
-                  >
-                    {badgeText || "OFERTA"}
-                  </span>
-                  <h3
-                    className={`text-lg sm:text-xl md:text-2xl ${currentTheme.bannerTitleClass}`}
-                  >
-                    {bannerTitle || "Título del banner de promoción"}
-                  </h3>
-                </div>
-                {bannerSubtitle && (
-                  <p
-                    className={`text-sm md:text-base ${currentTheme.bannerSubtitleClass}`}
-                  >
-                    {bannerSubtitle}
-                  </p>
-                )}
-              </div>
-
-              {bannerCtaText && (
-                <button
-                  type="button"
-                  className={`shrink-0 rounded-xl px-5 py-2.5 text-sm transition-all ${currentTheme.bannerButtonClass}`}
-                >
-                  {bannerCtaText}
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* ─── E) TARJETA "GRUPOS DE DESCUENTO" ────────────────────────────── */}
-      <div className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
-        <div className="flex flex-col gap-2 border-b border-gray-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-2">
-            <Layers className="h-5 w-5 text-gray-700" />
-            <div>
-              <h2 className="text-base font-bold text-gray-900">
-                Grupos de Descuento por Categoría
-              </h2>
-              <p className="text-xs text-gray-500">
-                Configura tarifas especiales por volumen (3+ y 6+ piezas) para cada grupo de categorías.
+            <div className="flex items-start gap-2 rounded-lg border border-blue-100 bg-blue-50/70 p-3 text-xs text-blue-800">
+              <Info size={15} className="mt-0.5 shrink-0 text-blue-600" />
+              <p>
+                Si las dejas vacías, el interruptor manda. Si defines fechas,
+                los descuentos aplican únicamente dentro de ese rango (hora de
+                Venezuela, UTC-4).
               </p>
             </div>
-          </div>
+          </CardContent>
+        </Card>
+      </div>
 
-          <button
-            type="button"
-            onClick={addGroup}
-            className="flex items-center gap-1.5 self-start rounded-lg bg-gray-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-black transition-all sm:self-auto"
-          >
-            <Plus size={15} />
-            Añadir grupo
-          </button>
-        </div>
-
-        {groups.length === 0 ? (
-          <div className="my-8 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-gray-200 p-8 text-center">
-            <div className="rounded-full bg-gray-100 p-3 text-gray-400">
-              <Layers size={28} />
+      {/* ─── C) TARJETA "BANNER WEB" Y PREVISUALIZACIÓN EN VIVO ──────────── */}
+      <Card className="min-w-0">
+        <CardHeader className="border-b border-gray-100 pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Megaphone className="h-4 w-4 text-gray-600" />
+                Banner web
+              </CardTitle>
+              <CardDescription>
+                Anuncio superior visible en la tienda web.
+              </CardDescription>
             </div>
-            <h3 className="mt-3 text-sm font-bold text-gray-900">
-              No hay grupos de descuento creados
-            </h3>
-            <p className="mt-1 max-w-sm text-xs text-gray-500">
-              Añade al menos un grupo con sus categorías asociadas y sus precios promocionales para activar los descuentos en la tienda.
-            </p>
-            <button
-              type="button"
-              onClick={addGroup}
-              className="mt-4 flex items-center gap-1.5 rounded-lg bg-gray-900 px-4 py-2 text-xs font-bold text-white hover:bg-black transition-all"
-            >
-              <Plus size={14} />
-              Crear primer grupo
-            </button>
+
+            <div className="flex items-center gap-2.5">
+              <Label
+                htmlFor="promo-banner-switch"
+                className="cursor-pointer text-xs font-medium text-gray-600"
+              >
+                {bannerActive ? "Banner activo" : "Banner oculto"}
+              </Label>
+              <Switch
+                id="promo-banner-switch"
+                checked={bannerActive}
+                onCheckedChange={setBannerActive}
+              />
+            </div>
           </div>
-        ) : (
-          <div className="mt-6 space-y-6">
-            {groups.map((group, groupIdx) => {
-              // Precios de referencia de las categorías seleccionadas en este grupo
-              const groupCats = categories.filter((c) =>
-                matchesPromoGroupTypes(c.id, group.categoryIds)
-              );
+        </CardHeader>
 
-              const divMins = groupCats
-                .map((c) => c.minPriceDivisas)
-                .filter((v): v is number => v !== null);
-              const divMaxs = groupCats
-                .map((c) => c.maxPriceDivisas)
-                .filter((v): v is number => v !== null);
-              const minDivRef = divMins.length > 0 ? Math.min(...divMins) : null;
-              const maxDivRef = divMaxs.length > 0 ? Math.max(...divMaxs) : null;
+        <CardContent className="space-y-5">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="promo-banner-title">
+                Título del banner {bannerActive && "*"}
+              </Label>
+              <Input
+                id="promo-banner-title"
+                value={bannerTitle}
+                onChange={(e) => setBannerTitle(e.target.value)}
+                placeholder="Ej. ¡Semana Black Friday!"
+              />
+            </div>
 
-              const bcvMins = groupCats
-                .map((c) => c.minPriceBcv)
-                .filter((v): v is number => v !== null);
-              const bcvMaxs = groupCats
-                .map((c) => c.maxPriceBcv)
-                .filter((v): v is number => v !== null);
-              const minBcvRef = bcvMins.length > 0 ? Math.min(...bcvMins) : null;
-              const maxBcvRef = bcvMaxs.length > 0 ? Math.max(...bcvMaxs) : null;
+            <div className="space-y-1.5">
+              <Label htmlFor="promo-banner-subtitle">Subtítulo (opcional)</Label>
+              <Input
+                id="promo-banner-subtitle"
+                value={bannerSubtitle}
+                onChange={(e) => setBannerSubtitle(e.target.value)}
+                placeholder="Ej. Precios especiales desde 3 piezas"
+              />
+            </div>
 
-              const formatRef = (min: number | null, max: number | null) => {
-                if (min === null || max === null) return "Sin ref.";
-                if (min === max) return `$${min.toFixed(2)}`;
-                return `$${min.toFixed(2)} - $${max.toFixed(2)}`;
-              };
+            <div className="space-y-1.5">
+              <Label htmlFor="promo-banner-cta">Texto del botón (opcional)</Label>
+              <Input
+                id="promo-banner-cta"
+                value={bannerCtaText}
+                onChange={(e) => setBannerCtaText(e.target.value)}
+                placeholder="Ej. Ver ofertas"
+              />
+            </div>
+          </div>
 
-              return (
-                <div
-                  key={groupIdx}
-                  className="rounded-2xl border border-gray-200 bg-gray-50/50 p-5 shadow-sm transition-all hover:border-gray-300"
-                >
-                  {/* Cabecera del grupo con reordenación y eliminar */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 pb-3">
-                    <div className="flex items-center gap-2">
-                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-gray-900 text-xs font-bold text-white">
+          {/* Previsualización en vivo del banner */}
+          <div className="space-y-2 border-t border-gray-100 pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500">
+              <span className="flex items-center gap-1.5 font-medium">
+                <Eye size={14} />
+                Previsualización en vivo
+              </span>
+              <span className="text-gray-400">Tema: {currentTheme.name}</span>
+            </div>
+
+            <div
+              className={cn(
+                "relative overflow-hidden rounded-xl border p-4 transition-all sm:p-5",
+                currentTheme.bannerContainerClass
+              )}
+            >
+              <div className="flex flex-col items-center justify-between gap-3.5 text-center sm:flex-row sm:text-left">
+                <div className="min-w-0 space-y-1.5">
+                  <div className="flex flex-col items-center gap-1.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2">
+                    <span
+                      className={cn(
+                        "inline-block shrink-0 rounded px-2 py-0.5 text-[11px]",
+                        currentTheme.badgePreviewClass
+                      )}
+                    >
+                      {badgeText || "OFERTA"}
+                    </span>
+                    <h3
+                      className={cn(
+                        "text-base leading-tight sm:text-lg md:text-xl",
+                        currentTheme.bannerTitleClass
+                      )}
+                    >
+                      {bannerTitle || "Título del banner de promoción"}
+                    </h3>
+                  </div>
+                  {bannerSubtitle && (
+                    <p
+                      className={cn(
+                        "text-xs sm:text-sm",
+                        currentTheme.bannerSubtitleClass
+                      )}
+                    >
+                      {bannerSubtitle}
+                    </p>
+                  )}
+                </div>
+
+                {bannerCtaText && (
+                  <button
+                    type="button"
+                    className={cn(
+                      "w-full shrink-0 rounded-lg px-4 py-2 text-xs sm:w-auto sm:text-sm",
+                      currentTheme.bannerButtonClass
+                    )}
+                  >
+                    {bannerCtaText}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* ─── E) TARJETA "GRUPOS DE DESCUENTO" ────────────────────────────── */}
+      <Card className="min-w-0">
+        <CardHeader className="border-b border-gray-100 pb-3">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-0.5">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Layers className="h-4 w-4 text-gray-600" />
+                Grupos de descuento
+              </CardTitle>
+              <CardDescription>
+                Asigna tipos de productos y define sus precios promocionales
+                para 3+ y 6+ piezas.
+              </CardDescription>
+            </div>
+
+            <Button
+              type="button"
+              size="sm"
+              onClick={addGroup}
+              className="w-full sm:w-auto"
+            >
+              <Plus size={15} className="mr-1.5" />
+              Añadir grupo
+            </Button>
+          </div>
+        </CardHeader>
+
+        <CardContent>
+          {groups.length === 0 ? (
+            <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-gray-300 bg-gray-50/50 px-4 py-8 text-center">
+              <Layers size={24} className="text-gray-400" />
+              <p className="mt-2.5 text-sm font-semibold text-gray-900">
+                No hay grupos de descuento
+              </p>
+              <p className="mt-1 max-w-sm text-xs text-gray-500">
+                Crea al menos un grupo con sus categorías y precios para aplicar
+                descuentos promocionales.
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                onClick={addGroup}
+                className="mt-4"
+              >
+                <Plus size={14} className="mr-1.5" />
+                Crear primer grupo
+              </Button>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {groups.map((group, groupIdx) => {
+                const groupCats = categories.filter((c) =>
+                  matchesPromoGroupTypes(c.id, group.categoryIds)
+                );
+
+                const divMins = groupCats
+                  .map((c) => c.minPriceDivisas)
+                  .filter((v): v is number => v !== null);
+                const divMaxs = groupCats
+                  .map((c) => c.maxPriceDivisas)
+                  .filter((v): v is number => v !== null);
+                const minDivRef =
+                  divMins.length > 0 ? Math.min(...divMins) : null;
+                const maxDivRef =
+                  divMaxs.length > 0 ? Math.max(...divMaxs) : null;
+
+                const bcvMins = groupCats
+                  .map((c) => c.minPriceBcv)
+                  .filter((v): v is number => v !== null);
+                const bcvMaxs = groupCats
+                  .map((c) => c.maxPriceBcv)
+                  .filter((v): v is number => v !== null);
+                const minBcvRef =
+                  bcvMins.length > 0 ? Math.min(...bcvMins) : null;
+                const maxBcvRef =
+                  bcvMaxs.length > 0 ? Math.max(...bcvMaxs) : null;
+
+                const formatRef = (min: number | null, max: number | null) => {
+                  if (min === null || max === null) return "Sin ref.";
+                  if (min === max) return `$${min.toFixed(2)}`;
+                  return `$${min.toFixed(2)} – $${max.toFixed(2)}`;
+                };
+
+                return (
+                  <div
+                    key={groupIdx}
+                    className="min-w-0 rounded-xl border border-gray-200 bg-gray-50/60 p-3.5 sm:p-4"
+                  >
+                    {/* Cabecera del grupo */}
+                    <div className="flex flex-wrap items-center gap-2 border-b border-gray-200 pb-3">
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gray-900 text-xs font-semibold text-white">
                         {groupIdx + 1}
                       </span>
-                      <input
+                      <Input
                         type="text"
                         value={group.name}
                         onChange={(e) =>
                           updateGroup(groupIdx, "name", e.target.value)
                         }
-                        placeholder="Nombre del grupo (ej. Grupo 1 - Franelas)"
-                        className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-bold text-gray-900 shadow-sm focus:border-gray-900 focus:outline-none"
+                        placeholder="Ej. Grupo 1 - Franelas"
+                        className="min-w-0 flex-1 bg-white font-medium"
                       />
+
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="icon-sm"
+                          onClick={() => moveGroup(groupIdx, -1)}
+                          disabled={groupIdx === 0}
+                          title="Subir grupo"
+                          aria-label="Subir grupo"
+                        >
+                          <ArrowUp size={14} />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="icon-sm"
+                          onClick={() => moveGroup(groupIdx, 1)}
+                          disabled={groupIdx === groups.length - 1}
+                          title="Bajar grupo"
+                          aria-label="Bajar grupo"
+                        >
+                          <ArrowDown size={14} />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="icon-sm"
+                          onClick={() => removeGroup(groupIdx)}
+                          className="border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700"
+                          title="Eliminar grupo"
+                          aria-label="Eliminar grupo"
+                        >
+                          <Trash2 size={14} />
+                        </Button>
+                      </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => moveGroup(groupIdx, -1)}
-                        disabled={groupIdx === 0}
-                        className="rounded-md border border-gray-200 bg-white p-1.5 text-gray-600 hover:bg-gray-100 disabled:opacity-30"
-                        title="Subir grupo"
-                      >
-                        <ArrowUp size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => moveGroup(groupIdx, 1)}
-                        disabled={groupIdx === groups.length - 1}
-                        className="rounded-md border border-gray-200 bg-white p-1.5 text-gray-600 hover:bg-gray-100 disabled:opacity-30"
-                        title="Bajar grupo"
-                      >
-                        <ArrowDown size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => removeGroup(groupIdx)}
-                        className="rounded-md border border-red-200 bg-red-50 p-1.5 text-red-600 hover:bg-red-100"
-                        title="Eliminar grupo"
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="mt-4 grid gap-6 lg:grid-cols-12">
-                    {/* Selector múltiple de categorías con buscador */}
-                    <div className="space-y-2 lg:col-span-5">
-                      <label className="block text-xs font-bold uppercase tracking-wider text-gray-600">
-                        Categorías Asociadas ({group.categoryIds.length})
-                      </label>
-                      <CategorySelector
-                        allCategories={categories}
-                        selectedCategoryIds={group.categoryIds}
-                        currentGroupIndex={groupIdx}
-                        categoryToGroupMap={categoryToGroupMap}
-                        onToggleCategory={(catId) =>
-                          toggleCategoryInGroup(groupIdx, catId)
-                        }
-                      />
-                      <p className="text-[11px] leading-snug text-gray-500">
-                        La promo se aplica según el campo Tipo de cada producto. Si creas productos nuevos, usa exactamente el mismo tipo.
-                      </p>
-                    </div>
-
-                    {/* Tabla 2x2 de precios */}
-                    <div className="space-y-2 lg:col-span-7">
-                      <div className="flex items-center justify-between">
-                        <label className="block text-xs font-bold uppercase tracking-wider text-gray-600">
-                          Tabla de Precios Promocionales
-                        </label>
-                        <span className="text-[11px] text-gray-400">
-                          Precios unitarios en USD
-                        </span>
+                    <div className="mt-4 grid gap-5 lg:grid-cols-12">
+                      {/* Selector múltiple de categorías */}
+                      <div className="min-w-0 space-y-2 lg:col-span-5">
+                        <Label className="text-xs font-semibold text-gray-700">
+                          Tipos de producto ({group.categoryIds.length})
+                        </Label>
+                        <CategorySelector
+                          allCategories={categories}
+                          selectedCategoryIds={group.categoryIds}
+                          currentGroupIndex={groupIdx}
+                          categoryToGroupMap={categoryToGroupMap}
+                          onToggleCategory={(catId) =>
+                            toggleCategoryInGroup(groupIdx, catId)
+                          }
+                        />
+                        <p className="text-[11px] leading-snug text-gray-500">
+                          La promo se aplica según el campo Tipo de cada
+                          producto. Si creas productos nuevos, usa exactamente
+                          el mismo tipo.
+                        </p>
                       </div>
 
-                      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-                        <table className="w-full text-left text-xs">
-                          <thead className="border-b border-gray-200 bg-gray-100/75 text-gray-700">
-                            <tr>
-                              <th className="py-2.5 px-3 font-bold">Escala</th>
-                              <th className="py-2.5 px-3 font-bold">
-                                Divisa (USD)
-                              </th>
-                              <th className="py-2.5 px-3 font-bold">
-                                BCV (Bs / Tasa oficial)
-                              </th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-gray-100">
-                            {/* Fila 3+ piezas */}
-                            <tr>
-                              <td className="py-2 px-3 font-bold text-gray-900">
-                                3+ piezas
-                              </td>
-                              <td className="py-2 px-3">
-                                <div className="space-y-0.5">
-                                  <div className="relative">
-                                    <span className="absolute left-2.5 top-1.5 text-gray-400">
-                                      $
-                                    </span>
-                                    <input
-                                      type="number"
-                                      step="0.01"
-                                      min="0.01"
-                                      value={group.price3Divisa}
-                                      onChange={(e) =>
-                                        updateGroup(
-                                          groupIdx,
-                                          "price3Divisa",
-                                          e.target.value
-                                        )
-                                      }
-                                      placeholder="0.00"
-                                      className="w-full rounded-md border border-gray-300 py-1 pl-6 pr-2 text-xs font-medium text-gray-900 focus:border-gray-900 focus:outline-none"
-                                    />
-                                  </div>
-                                  <span className="block text-[10px] text-gray-400">
-                                    Ref: {formatRef(minDivRef, maxDivRef)}
-                                  </span>
-                                </div>
-                              </td>
-                              <td className="py-2 px-3">
-                                <div className="space-y-0.5">
-                                  <div className="relative">
-                                    <span className="absolute left-2.5 top-1.5 text-gray-400">
-                                      $
-                                    </span>
-                                    <input
-                                      type="number"
-                                      step="0.01"
-                                      min="0.01"
-                                      value={group.price3Bcv}
-                                      onChange={(e) =>
-                                        updateGroup(
-                                          groupIdx,
-                                          "price3Bcv",
-                                          e.target.value
-                                        )
-                                      }
-                                      placeholder="0.00"
-                                      className="w-full rounded-md border border-gray-300 py-1 pl-6 pr-2 text-xs font-medium text-gray-900 focus:border-gray-900 focus:outline-none"
-                                    />
-                                  </div>
-                                  <span className="block text-[10px] text-gray-400">
-                                    Ref: {formatRef(minBcvRef, maxBcvRef)}
-                                  </span>
-                                </div>
-                              </td>
-                            </tr>
+                      {/* Precios 2x2: Cards en móvil, Tabla en desktop */}
+                      <div className="min-w-0 space-y-2 lg:col-span-7">
+                        <div className="flex items-center justify-between gap-2">
+                          <Label className="text-xs font-semibold text-gray-700">
+                            Precios promocionales (USD)
+                          </Label>
+                          <span className="text-[11px] text-gray-400">
+                            6+ piezas ≤ 3+ piezas
+                          </span>
+                        </div>
 
-                            {/* Fila 6+ piezas */}
-                            <tr>
-                              <td className="py-2 px-3 font-bold text-gray-900">
-                                6+ piezas
-                              </td>
-                              <td className="py-2 px-3">
-                                <div className="space-y-0.5">
-                                  <div className="relative">
-                                    <span className="absolute left-2.5 top-1.5 text-gray-400">
-                                      $
-                                    </span>
-                                    <input
-                                      type="number"
-                                      step="0.01"
-                                      min="0.01"
-                                      value={group.price6Divisa}
-                                      onChange={(e) =>
-                                        updateGroup(
-                                          groupIdx,
-                                          "price6Divisa",
-                                          e.target.value
-                                        )
-                                      }
-                                      placeholder="0.00"
-                                      className="w-full rounded-md border border-gray-300 py-1 pl-6 pr-2 text-xs font-medium text-gray-900 focus:border-gray-900 focus:outline-none"
-                                    />
-                                  </div>
-                                  <span className="block text-[10px] text-gray-400">
-                                    Ref: {formatRef(minDivRef, maxDivRef)}
+                        {/* Vista móvil (< sm): 2 bloques apilados con inputs cómodos */}
+                        <div className="space-y-2.5 sm:hidden">
+                          {/* Bloque 3+ piezas */}
+                          <div className="rounded-lg border border-gray-200 bg-white p-3">
+                            <p className="mb-2 text-xs font-semibold text-gray-900">
+                              3+ piezas (Paquete)
+                            </p>
+                            <div className="grid grid-cols-2 gap-2.5">
+                              <div className="space-y-1">
+                                <label className="block text-[11px] font-medium text-gray-600">
+                                  Divisa
+                                </label>
+                                <div className="relative">
+                                  <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-400">
+                                    $
                                   </span>
+                                  <Input
+                                    type="number"
+                                    inputMode="decimal"
+                                    step="0.01"
+                                    min="0.01"
+                                    value={group.price3Divisa}
+                                    onChange={(e) =>
+                                      updateGroup(
+                                        groupIdx,
+                                        "price3Divisa",
+                                        e.target.value
+                                      )
+                                    }
+                                    placeholder="0.00"
+                                    className="h-9 pl-6 text-sm"
+                                  />
                                 </div>
-                              </td>
-                              <td className="py-2 px-3">
-                                <div className="space-y-0.5">
-                                  <div className="relative">
-                                    <span className="absolute left-2.5 top-1.5 text-gray-400">
-                                      $
-                                    </span>
-                                    <input
-                                      type="number"
-                                      step="0.01"
-                                      min="0.01"
-                                      value={group.price6Bcv}
-                                      onChange={(e) =>
-                                        updateGroup(
-                                          groupIdx,
-                                          "price6Bcv",
-                                          e.target.value
-                                        )
-                                      }
-                                      placeholder="0.00"
-                                      className="w-full rounded-md border border-gray-300 py-1 pl-6 pr-2 text-xs font-medium text-gray-900 focus:border-gray-900 focus:outline-none"
-                                    />
-                                  </div>
-                                  <span className="block text-[10px] text-gray-400">
-                                    Ref: {formatRef(minBcvRef, maxBcvRef)}
+                                <span className="block text-[10px] text-gray-400">
+                                  Ref: {formatRef(minDivRef, maxDivRef)}
+                                </span>
+                              </div>
+
+                              <div className="space-y-1">
+                                <label className="block text-[11px] font-medium text-gray-600">
+                                  BCV
+                                </label>
+                                <div className="relative">
+                                  <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-400">
+                                    $
                                   </span>
+                                  <Input
+                                    type="number"
+                                    inputMode="decimal"
+                                    step="0.01"
+                                    min="0.01"
+                                    value={group.price3Bcv}
+                                    onChange={(e) =>
+                                      updateGroup(
+                                        groupIdx,
+                                        "price3Bcv",
+                                        e.target.value
+                                      )
+                                    }
+                                    placeholder="0.00"
+                                    className="h-9 pl-6 text-sm"
+                                  />
                                 </div>
-                              </td>
-                            </tr>
-                          </tbody>
-                        </table>
+                                <span className="block text-[10px] text-gray-400">
+                                  Ref: {formatRef(minBcvRef, maxBcvRef)}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Bloque 6+ piezas */}
+                          <div className="rounded-lg border border-gray-200 bg-white p-3">
+                            <p className="mb-2 text-xs font-semibold text-gray-900">
+                              6+ piezas (Mayor)
+                            </p>
+                            <div className="grid grid-cols-2 gap-2.5">
+                              <div className="space-y-1">
+                                <label className="block text-[11px] font-medium text-gray-600">
+                                  Divisa
+                                </label>
+                                <div className="relative">
+                                  <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-400">
+                                    $
+                                  </span>
+                                  <Input
+                                    type="number"
+                                    inputMode="decimal"
+                                    step="0.01"
+                                    min="0.01"
+                                    value={group.price6Divisa}
+                                    onChange={(e) =>
+                                      updateGroup(
+                                        groupIdx,
+                                        "price6Divisa",
+                                        e.target.value
+                                      )
+                                    }
+                                    placeholder="0.00"
+                                    className="h-9 pl-6 text-sm"
+                                  />
+                                </div>
+                                <span className="block text-[10px] text-gray-400">
+                                  Ref: {formatRef(minDivRef, maxDivRef)}
+                                </span>
+                              </div>
+
+                              <div className="space-y-1">
+                                <label className="block text-[11px] font-medium text-gray-600">
+                                  BCV
+                                </label>
+                                <div className="relative">
+                                  <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-400">
+                                    $
+                                  </span>
+                                  <Input
+                                    type="number"
+                                    inputMode="decimal"
+                                    step="0.01"
+                                    min="0.01"
+                                    value={group.price6Bcv}
+                                    onChange={(e) =>
+                                      updateGroup(
+                                        groupIdx,
+                                        "price6Bcv",
+                                        e.target.value
+                                      )
+                                    }
+                                    placeholder="0.00"
+                                    className="h-9 pl-6 text-sm"
+                                  />
+                                </div>
+                                <span className="block text-[10px] text-gray-400">
+                                  Ref: {formatRef(minBcvRef, maxBcvRef)}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Vista desktop (>= sm): Tabla 2x2 */}
+                        <div className="hidden overflow-hidden rounded-lg border border-gray-200 bg-white sm:block">
+                          <table className="w-full text-left text-xs">
+                            <thead className="border-b border-gray-200 bg-gray-50 text-gray-600">
+                              <tr>
+                                <th className="px-3 py-2.5 font-semibold">
+                                  Escala
+                                </th>
+                                <th className="px-3 py-2.5 font-semibold">
+                                  Divisa (USD)
+                                </th>
+                                <th className="px-3 py-2.5 font-semibold">
+                                  BCV (Tasa oficial)
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-gray-100">
+                              <tr>
+                                <td className="px-3 py-2.5 font-semibold text-gray-900">
+                                  3+ piezas
+                                </td>
+                                <td className="px-3 py-2.5">
+                                  <div className="space-y-1">
+                                    <div className="relative">
+                                      <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400">
+                                        $
+                                      </span>
+                                      <Input
+                                        type="number"
+                                        step="0.01"
+                                        min="0.01"
+                                        value={group.price3Divisa}
+                                        onChange={(e) =>
+                                          updateGroup(
+                                            groupIdx,
+                                            "price3Divisa",
+                                            e.target.value
+                                          )
+                                        }
+                                        placeholder="0.00"
+                                        className="h-8 pl-6 text-xs"
+                                      />
+                                    </div>
+                                    <span className="block text-[11px] text-gray-400">
+                                      Ref: {formatRef(minDivRef, maxDivRef)}
+                                    </span>
+                                  </div>
+                                </td>
+                                <td className="px-3 py-2.5">
+                                  <div className="space-y-1">
+                                    <div className="relative">
+                                      <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400">
+                                        $
+                                      </span>
+                                      <Input
+                                        type="number"
+                                        step="0.01"
+                                        min="0.01"
+                                        value={group.price3Bcv}
+                                        onChange={(e) =>
+                                          updateGroup(
+                                            groupIdx,
+                                            "price3Bcv",
+                                            e.target.value
+                                          )
+                                        }
+                                        placeholder="0.00"
+                                        className="h-8 pl-6 text-xs"
+                                      />
+                                    </div>
+                                    <span className="block text-[11px] text-gray-400">
+                                      Ref: {formatRef(minBcvRef, maxBcvRef)}
+                                    </span>
+                                  </div>
+                                </td>
+                              </tr>
+
+                              <tr>
+                                <td className="px-3 py-2.5 font-semibold text-gray-900">
+                                  6+ piezas
+                                </td>
+                                <td className="px-3 py-2.5">
+                                  <div className="space-y-1">
+                                    <div className="relative">
+                                      <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400">
+                                        $
+                                      </span>
+                                      <Input
+                                        type="number"
+                                        step="0.01"
+                                        min="0.01"
+                                        value={group.price6Divisa}
+                                        onChange={(e) =>
+                                          updateGroup(
+                                            groupIdx,
+                                            "price6Divisa",
+                                            e.target.value
+                                          )
+                                        }
+                                        placeholder="0.00"
+                                        className="h-8 pl-6 text-xs"
+                                      />
+                                    </div>
+                                    <span className="block text-[11px] text-gray-400">
+                                      Ref: {formatRef(minDivRef, maxDivRef)}
+                                    </span>
+                                  </div>
+                                </td>
+                                <td className="px-3 py-2.5">
+                                  <div className="space-y-1">
+                                    <div className="relative">
+                                      <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400">
+                                        $
+                                      </span>
+                                      <Input
+                                        type="number"
+                                        step="0.01"
+                                        min="0.01"
+                                        value={group.price6Bcv}
+                                        onChange={(e) =>
+                                          updateGroup(
+                                            groupIdx,
+                                            "price6Bcv",
+                                            e.target.value
+                                          )
+                                        }
+                                        placeholder="0.00"
+                                        className="h-8 pl-6 text-xs"
+                                      />
+                                    </div>
+                                    <span className="block text-[11px] text-gray-400">
+                                      Ref: {formatRef(minBcvRef, maxBcvRef)}
+                                    </span>
+                                  </div>
+                                </td>
+                              </tr>
+                            </tbody>
+                          </table>
+                        </div>
                       </div>
-                      <p className="text-[10px] text-gray-400">
-                        * Regla de validación: el precio de 6+ piezas debe ser menor o igual que el de 3+ piezas.
-                      </p>
                     </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+                );
+              })}
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
-      {/* ─── BARRA FLOTANTE DE ACCIÓN ─────────────────────────────────────── */}
-      <div className="sticky bottom-4 z-20 flex items-center justify-between rounded-2xl border border-gray-200 bg-white/95 px-6 py-4 shadow-xl backdrop-blur-md">
-        <div className="flex items-center gap-3">
-          <div
-            className={`h-3 w-3 rounded-full ${
-              isDirty ? "bg-amber-500 animate-ping" : "bg-emerald-500"
-            }`}
+      {/* ─── BARRA INFERIOR FIJA DE GUARDADO ─────────────────────────────── */}
+      <div className="sticky bottom-3 z-20 flex flex-col gap-2.5 rounded-xl border border-gray-200 bg-white/95 p-3 shadow-lg backdrop-blur-md sm:bottom-4 sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:py-3.5">
+        <div className="flex items-center gap-2.5">
+          <span
+            className={cn(
+              "h-2.5 w-2.5 shrink-0 rounded-full",
+              isDirty ? "bg-amber-500" : "bg-emerald-500"
+            )}
           />
           <span className="text-xs font-medium text-gray-600 sm:text-sm">
             {isDirty
-              ? "Modificaciones pendientes de guardar"
-              : "Configuración guardada y al día"}
+              ? "Cambios pendientes de guardar"
+              : "Configuración guardada"}
           </span>
         </div>
 
-        <div className="flex items-center gap-3">
-          <button
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
+          <Button
             type="button"
+            variant="outline"
+            size="sm"
             onClick={handlePreviewClick}
             disabled={previewLoading}
-            className="hidden rounded-lg border border-gray-300 bg-white px-4 py-2 text-xs font-bold text-gray-700 hover:bg-gray-50 sm:flex sm:items-center sm:gap-2"
+            className={cn(
+              "w-full sm:w-auto",
+              isDirty &&
+                "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 hover:text-amber-900"
+            )}
+            title={
+              isDirty
+                ? "Guarda primero para previsualizar los cambios"
+                : "Abre la tienda web con vista previa de 2 horas"
+            }
           >
             {previewLoading ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
             ) : (
-              <ExternalLink size={14} />
+              <ExternalLink size={14} className="mr-1.5" />
             )}
             Vista previa
-          </button>
+          </Button>
 
-          <button
+          <Button
             type="button"
+            size="sm"
             onClick={handleSaveClick}
             disabled={saving}
-            className="flex items-center gap-2 rounded-lg bg-gray-900 px-5 py-2.5 text-sm font-bold text-white shadow-md hover:bg-black transition-all disabled:opacity-50"
+            className="w-full sm:w-auto"
           >
             {saving ? (
-              <Loader2 className="h-4 w-4 animate-spin text-white" />
+              <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
             ) : (
-              <Save size={16} />
+              <Save size={14} className="mr-1.5" />
             )}
             Guardar cambios
-          </button>
+          </Button>
         </div>
       </div>
     </div>
@@ -1550,30 +1548,32 @@ function CategorySelector({
   }, [allCategories, search]);
 
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-3 shadow-sm">
+    <div className="rounded-lg border border-gray-200 bg-white p-2.5 sm:p-3">
       {/* Buscador */}
-      <div className="relative mb-2.5">
-        <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-gray-400" />
-        <input
+      <div className="relative mb-2">
+        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
+        <Input
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Buscar categorías..."
-          className="w-full rounded-md border border-gray-200 py-1.5 pl-8 pr-3 text-xs text-gray-900 placeholder-gray-400 focus:border-gray-900 focus:outline-none"
+          placeholder="Buscar tipo..."
+          className="h-8 pl-8 pr-7 text-xs"
         />
         {search && (
           <button
+            type="button"
             onClick={() => setSearch("")}
-            className="absolute right-2 top-2 text-gray-400 hover:text-gray-600"
+            className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+            aria-label="Limpiar búsqueda"
           >
             <X size={13} />
           </button>
         )}
       </div>
 
-      {/* Chips de categorías seleccionadas */}
+      {/* Chips seleccionadas */}
       {selectedCategoryIds.length > 0 && (
-        <div className="mb-2.5 flex flex-wrap gap-1.5 border-b border-gray-100 pb-2">
+        <div className="mb-2 flex flex-wrap gap-1.5 border-b border-gray-100 pb-2">
           {selectedCategoryIds.map((catId) => {
             const cat = allCategories.find(
               (c) => normalizePromoType(c.id) === normalizePromoType(catId)
@@ -1581,13 +1581,14 @@ function CategorySelector({
             return (
               <span
                 key={catId}
-                className="inline-flex items-center gap-1 rounded-md bg-gray-900 px-2 py-0.5 text-[11px] font-semibold text-white"
+                className="inline-flex max-w-full items-center gap-1 rounded-md bg-gray-900 px-2 py-0.5 text-[11px] font-medium text-white"
               >
-                {cat?.name || catId.trim()}
+                <span className="truncate">{cat?.name || catId.trim()}</span>
                 <button
                   type="button"
                   onClick={() => onToggleCategory(catId)}
-                  className="rounded hover:text-red-300"
+                  className="shrink-0 rounded hover:text-red-300"
+                  aria-label={`Quitar ${cat?.name || catId}`}
                 >
                   <X size={11} />
                 </button>
@@ -1597,15 +1598,18 @@ function CategorySelector({
         </div>
       )}
 
-      {/* Lista scrolleable de categorías */}
-      <div className="max-h-48 space-y-1 overflow-y-auto pr-1">
+      {/* Lista scrolleable */}
+      <div className="max-h-48 space-y-1 overflow-y-auto pr-0.5">
         {filteredCategories.length === 0 ? (
-          <p className="py-2 text-center text-xs text-gray-400">
-            No se encontraron categorías.
+          <p className="py-3 text-center text-xs text-gray-400">
+            No se encontraron tipos.
           </p>
         ) : (
           filteredCategories.map((cat) => {
-            const isSelected = matchesPromoGroupTypes(cat.id, selectedCategoryIds);
+            const isSelected = matchesPromoGroupTypes(
+              cat.id,
+              selectedCategoryIds
+            );
             const assigned = categoryToGroupMap.get(normalizePromoType(cat.id));
             const isAssignedToOther =
               assigned && assigned.groupIndex !== currentGroupIndex;
@@ -1616,34 +1620,41 @@ function CategorySelector({
                 type="button"
                 disabled={Boolean(isAssignedToOther)}
                 onClick={() => onToggleCategory(cat.id)}
-                className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
+                className={cn(
+                  "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
                   isSelected
-                    ? "bg-gray-100 font-bold text-gray-900"
+                    ? "bg-gray-100 font-semibold text-gray-900"
                     : isAssignedToOther
-                    ? "cursor-not-allowed bg-gray-50 text-gray-400"
-                    : "text-gray-700 hover:bg-gray-50"
-                }`}
+                      ? "cursor-not-allowed bg-gray-50 text-gray-400"
+                      : "text-gray-700 hover:bg-gray-50"
+                )}
               >
-                <div className="flex items-center gap-2">
+                <div className="flex min-w-0 flex-1 items-center gap-2">
                   <div
-                    className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                    className={cn(
+                      "flex h-4 w-4 shrink-0 items-center justify-center rounded border",
                       isSelected
                         ? "border-gray-900 bg-gray-900 text-white"
                         : "border-gray-300 bg-white"
-                    }`}
+                    )}
                   >
                     {isSelected && <Check size={11} />}
                   </div>
-                  <span>{cat.name}</span>
+                  <span className="truncate">{cat.name}</span>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex shrink-0 items-center gap-1.5">
                   <span className="text-[10px] text-gray-400">
                     {cat.productCount}{" "}
-                    {cat.productCount === 1 ? "producto activo" : "productos activos"}
+                    <span className="hidden sm:inline">
+                      {cat.productCount === 1
+                        ? "producto activo"
+                        : "productos activos"}
+                    </span>
+                    <span className="sm:hidden">act.</span>
                   </span>
                   {isAssignedToOther && (
-                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+                    <span className="max-w-[90px] truncate rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
                       en {assigned?.groupName}
                     </span>
                   )}

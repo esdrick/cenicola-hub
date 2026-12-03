@@ -15,6 +15,7 @@ import { AgregarGuiaDialog } from "@/components/shared/ordenes/AgregarGuiaDialog
 import { CompletarOrdenButton } from "@/components/shared/ordenes/CompletarOrdenButton";
 import { ConfirmarOrdenButton } from "@/components/shared/ordenes/ConfirmarOrdenButton";
 import { OrderHistorySection } from "@/components/shared/ordenes/OrderHistorySection";
+import { OrderEmailsSection } from "@/components/shared/ordenes/OrderEmailsSection";
 import { STATUS_LABELS, PAYMENT_TYPE_LABELS, getOrderChannelDisplay, resolveOrderCustomerContact } from "@/lib/order-utils";
 import { paymentTypeToPricingMethod } from "@/lib/pricing";
 import { getOptimizedCloudinaryUrl } from "@/lib/cloudinary";
@@ -175,6 +176,29 @@ export default async function OrderDetailPage({
         orderBy: { created_at: "desc" },
       })
     : [];
+
+  const canViewEmails = session.role === "admin" || session.role === "inventario";
+  const emailLogs = canViewEmails
+    ? await prisma.emailLog.findMany({
+        where: { order_id: order.id },
+        include: { sender: { select: { name: true } } },
+        orderBy: { created_at: "desc" },
+      })
+    : [];
+
+  const serializedEmailLogs = emailLogs.map((l) => ({
+    id: l.id,
+    type: l.type,
+    to_email: l.to_email,
+    subject: l.subject,
+    status: l.status,
+    error_code: l.error_code,
+    error_message: l.error_message,
+    delivered_at: l.delivered_at?.toISOString() ?? null,
+    bounced_at: l.bounced_at?.toISOString() ?? null,
+    created_at: l.created_at.toISOString(),
+    sender_name: l.sender?.name ?? null,
+  }));
 
   const canCancel = (session.role === "admin" || session.role === "inventario") &&
     order.status !== "cancelada" && order.status !== "enviada" && order.status !== "completada";
@@ -749,6 +773,9 @@ export default async function OrderDetailPage({
               </div>
             );
           })()}
+
+          {/* Email notifications status & resend — admin/inventario */}
+          {canViewEmails && <OrderEmailsSection logs={serializedEmailLogs} />}
         </div>
       </div>
 

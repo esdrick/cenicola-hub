@@ -182,8 +182,13 @@ export async function POST(
     });
 
     let emailSent = false;
+    let emailSimulated = false;
+    let emailStatus: string | null = null;
+    let emailError: string | null = null;
+    let emailErrorCode: string | null = null;
+
     if (send_email && targetEmail) {
-      emailSent = await sendOrderShippedEmail({
+      const emailResult = await sendOrderShippedEmail({
         customerEmail: targetEmail,
         customerName: `${order.customer_name} ${order.customer_lastname}`.trim(),
         orderNumber: order.order_number,
@@ -191,10 +196,15 @@ export async function POST(
         trackingNumber: updated.tracking_number,
         packagePhotoUrl: updated.photo_package || null,
         guidePhotoUrl: updated.photo_guide || null,
-      }).catch((err) => {
-        console.error("Error al enviar correo de guía:", err);
-        return false;
+        orderId: order.id,
+        sentBy: auth.session.id,
       });
+
+      emailSimulated = Boolean(emailResult.simulated);
+      emailSent = emailResult.ok && !emailSimulated;
+      emailStatus = emailResult.status;
+      emailError = emailResult.ok ? null : (emailResult.userMessage ?? emailResult.errorMessage ?? "Error al enviar el correo");
+      emailErrorCode = emailResult.errorCode ?? null;
 
       if (emailSent) {
         await prisma.orderShipment.update({
@@ -220,6 +230,10 @@ export async function POST(
         guide_email_sent_to: finalShipment?.guide_email_sent_to ?? null,
       },
       emailSent,
+      emailSimulated,
+      emailStatus,
+      emailError,
+      emailErrorCode,
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "";

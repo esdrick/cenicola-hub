@@ -181,12 +181,12 @@ export async function VendedoraDashboard({ session }: Props) {
   return (
     <div className="space-y-6">
       {/* Header with Quick Actions */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Hola, {session.name} 👋</h1>
-          <p className="text-sm text-gray-500">Resumen de tus ventas y órdenes activas</p>
+          <p className="mt-1 text-sm text-gray-500">Resumen de tus ventas y órdenes activas</p>
         </div>
-        <div className="flex items-center gap-2 w-full sm:w-auto">
+        <div className="flex items-center gap-2.5 w-full sm:w-auto">
           <ImportWhatsAppModal className="flex-1 sm:flex-initial justify-center text-xs sm:text-sm px-2.5 sm:px-4 py-2" />
           <Link
             href="/dashboard/ordenes/nueva"

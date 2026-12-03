@@ -8,9 +8,6 @@ import { InventarioDashboard } from "@/components/shared/dashboard/InventarioDas
 import { VendedoraDashboard } from "@/components/shared/dashboard/VendedoraDashboard";
 import { EmbaladorDashboard } from "@/components/shared/dashboard/EmbaladorDashboard";
 import { TasaCambioWidget } from "@/components/shared/dashboard/TasaCambioWidget";
-import Link from "next/link";
-import { buttonVariants } from "@/components/ui/button";
-import { PlusCircle } from "lucide-react";
 
 export default async function DashboardPage() {
   const session = await getSession();
@@ -20,27 +17,26 @@ export default async function DashboardPage() {
   const greeting =
     hour < 12 ? "Buenos días" : hour < 19 ? "Buenas tardes" : "Buenas noches";
 
+  const isVendedora =
+    session.role === "vendedora_online" || session.role === "vendedora_tienda";
+
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">
-            {greeting}, {session.name.split(" ")[0]}
-          </h1>
-          <p className="mt-0.5 text-sm text-gray-500">
-            <span className="inline-block rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-medium text-gray-700">
-              {ROLE_LABELS[session.role]}
-            </span>
-          </p>
+      {/* Header (las vendedoras muestran su propio encabezado con saludo y accesos rápidos) */}
+      {!isVendedora && (
+        <div className="flex items-center justify-between">
+          <div>
+            <h1 className="text-2xl font-bold text-gray-900">
+              {greeting}, {session.name.split(" ")[0]}
+            </h1>
+            <p className="mt-0.5 text-sm text-gray-500">
+              <span className="inline-block rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-medium text-gray-700">
+                {ROLE_LABELS[session.role]}
+              </span>
+            </p>
+          </div>
         </div>
-        {(session.role === "vendedora_online" || session.role === "vendedora_tienda") && (
-          <Link href="/dashboard/ordenes/nueva" className={buttonVariants()}>
-            <PlusCircle size={16} className="mr-2" />
-            Nueva orden
-          </Link>
-        )}
-      </div>
+      )}
 
       {/* Dashboard por rol */}
       {session.role === "admin" && <AdminDashboard />}

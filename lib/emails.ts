@@ -1,16 +1,164 @@
 import { shortOrderNumber } from "./order-utils";
 import { getOptimizedCloudinaryUrl } from "./cloudinary";
+import { prisma } from "./prisma";
+import type { EmailStatus, EmailType } from "@/app/generated/prisma";
+
+export type EmailErrorCode =
+  | "DAILY_QUOTA_EXCEEDED"
+  | "MONTHLY_QUOTA_EXCEEDED"
+  | "RATE_LIMIT_EXCEEDED"
+  | "VALIDATION_ERROR"
+  | "API_ERROR"
+  | "NETWORK_ERROR"
+  | "NO_API_KEY";
+
+export interface EmailSendResult {
+  ok: boolean;
+  simulated?: boolean;
+  resendId?: string | null;
+  logId?: string | null;
+  status: EmailStatus;
+  errorCode?: EmailErrorCode;
+  errorMessage?: string;
+  userMessage?: string;
+}
 
 interface SendEmailParams {
   to: string;
   subject: string;
   html: string;
+  type?: EmailType;
+  orderId?: string | null;
+  sentBy?: string | null;
+}
+
+function classifyResendError(
+  httpStatus: number,
+  rawBody: string
+): {
+  status: EmailStatus;
+  errorCode: EmailErrorCode;
+  errorMessage: string;
+  userMessage: string;
+} {
+  let name = "";
+  let message = rawBody;
+  try {
+    const parsed = JSON.parse(rawBody) as { name?: string; message?: string };
+    if (parsed.name) name = parsed.name.toLowerCase();
+    if (parsed.message) message = parsed.message;
+  } catch {
+    // rawBody was not JSON
+  }
+
+  const lowerMsg = `${name} ${message}`.toLowerCase();
+
+  if (
+    name === "daily_quota_exceeded" ||
+    (lowerMsg.includes("daily") && lowerMsg.includes("quota"))
+  ) {
+    return {
+      status: "quota_exceeded",
+      errorCode: "DAILY_QUOTA_EXCEEDED",
+      errorMessage: message,
+      userMessage:
+        "Se alcanzó el límite diario de correos. El correo no pudo enviarse.",
+    };
+  }
+
+  if (
+    name === "monthly_quota_exceeded" ||
+    (lowerMsg.includes("monthly") && lowerMsg.includes("quota"))
+  ) {
+    return {
+      status: "quota_exceeded",
+      errorCode: "MONTHLY_QUOTA_EXCEEDED",
+      errorMessage: message,
+      userMessage:
+        "Se alcanzó el límite mensual de correos. El correo no pudo enviarse.",
+    };
+  }
+
+  if (
+    httpStatus === 429 ||
+    name === "rate_limit_exceeded" ||
+    lowerMsg.includes("quota") ||
+    lowerMsg.includes("too many requests")
+  ) {
+    const isQuota = lowerMsg.includes("quota");
+    return {
+      status: isQuota ? "quota_exceeded" : "failed",
+      errorCode: isQuota ? "DAILY_QUOTA_EXCEEDED" : "RATE_LIMIT_EXCEEDED",
+      errorMessage: message,
+      userMessage: isQuota
+        ? "Se alcanzó el límite de envíos de correos. El correo no pudo enviarse."
+        : "Límite temporal de envíos alcanzado. Intenta reenviar en unos segundos.",
+    };
+  }
+
+  if (httpStatus === 400 || httpStatus === 422 || name === "validation_error") {
+    return {
+      status: "failed",
+      errorCode: "VALIDATION_ERROR",
+      errorMessage: message,
+      userMessage: "El correo destinatario es inválido o fue rechazado.",
+    };
+  }
+
+  return {
+    status: "failed",
+    errorCode: "API_ERROR",
+    errorMessage: message || `HTTP ${httpStatus}`,
+    userMessage: "No se pudo enviar el correo en este momento.",
+  };
+}
+
+async function recordEmailLog(data: {
+  orderId?: string | null;
+  resendEmailId?: string | null;
+  type: EmailType;
+  toEmail: string;
+  subject: string;
+  status: EmailStatus;
+  errorCode?: string | null;
+  errorMessage?: string | null;
+  sentBy?: string | null;
+}): Promise<string | null> {
+  try {
+    const created = await prisma.emailLog.create({
+      data: {
+        order_id: data.orderId ?? null,
+        resend_email_id: data.resendEmailId ?? null,
+        type: data.type,
+        to_email: data.toEmail,
+        subject: data.subject,
+        status: data.status,
+        error_code: data.errorCode ?? null,
+        error_message: data.errorMessage ?? null,
+        sent_by: data.sentBy ?? null,
+        last_event_at: new Date(),
+      },
+      select: { id: true },
+    });
+    return created.id;
+  } catch (err) {
+    console.error("[EMAIL LOG ERROR]", err);
+    return null;
+  }
 }
 
 /**
- * Envia un correo transaccional vía Resend API o simula el envío en la consola si está en dev.
+ * Envía un correo transaccional vía Resend API, registra el resultado en email_logs
+ * y devuelve el estado detallado (éxito, cuota agotada, error de validación, etc.).
  */
-export async function sendEmail({ to, subject, html }: SendEmailParams): Promise<boolean> {
+export async function sendEmail({
+  to,
+  subject,
+  html,
+  type = "other",
+  orderId,
+  sentBy,
+}: SendEmailParams): Promise<EmailSendResult> {
   const apiKey = process.env.RESEND_API_KEY;
   const fromEmail = process.env.EMAIL_FROM || "Q´ FRANELAS <onboarding@resend.dev>";
 
@@ -24,7 +172,40 @@ export async function sendEmail({ to, subject, html }: SendEmailParams): Promise
     console.log(`Cuerpo HTML (primeros 200 caracteres):`);
     console.log(html.replace(/<[^>]*>?/gm, "").slice(0, 200) + "...");
     console.log("--------------------------------------------------");
-    return process.env.NODE_ENV !== "production";
+
+    const isProd = process.env.NODE_ENV === "production";
+    const status: EmailStatus = isProd ? "failed" : "simulated";
+    const logId = await recordEmailLog({
+      orderId,
+      type,
+      toEmail: to,
+      subject,
+      status,
+      errorCode: isProd ? "NO_API_KEY" : null,
+      errorMessage: isProd
+        ? "RESEND_API_KEY no está configurada en producción"
+        : "Simulado en entorno de desarrollo",
+      sentBy,
+    });
+
+    if (isProd) {
+      return {
+        ok: false,
+        simulated: false,
+        logId,
+        status: "failed",
+        errorCode: "NO_API_KEY",
+        errorMessage: "RESEND_API_KEY no está configurada",
+        userMessage: "El servicio de correos no está configurado en el servidor.",
+      };
+    }
+
+    return {
+      ok: true,
+      simulated: true,
+      logId,
+      status: "simulated",
+    };
   }
 
   try {
@@ -44,14 +225,78 @@ export async function sendEmail({ to, subject, html }: SendEmailParams): Promise
 
     if (!res.ok) {
       const errText = await res.text();
-      console.error("[EMAIL ERROR Resend]", errText);
-      return false;
+      console.error("[EMAIL ERROR Resend]", res.status, errText);
+      const classified = classifyResendError(res.status, errText);
+      const logId = await recordEmailLog({
+        orderId,
+        type,
+        toEmail: to,
+        subject,
+        status: classified.status,
+        errorCode: classified.errorCode,
+        errorMessage: classified.errorMessage,
+        sentBy,
+      });
+
+      return {
+        ok: false,
+        simulated: false,
+        logId,
+        status: classified.status,
+        errorCode: classified.errorCode,
+        errorMessage: classified.errorMessage,
+        userMessage: classified.userMessage,
+      };
     }
 
-    return true;
+    let resendId: string | null = null;
+    try {
+      const data = (await res.json()) as { id?: string };
+      resendId = data.id ?? null;
+    } catch {
+      // ignore json parse failure on 200
+    }
+
+    const logId = await recordEmailLog({
+      orderId,
+      resendEmailId: resendId,
+      type,
+      toEmail: to,
+      subject,
+      status: "sent",
+      sentBy,
+    });
+
+    return {
+      ok: true,
+      simulated: false,
+      resendId,
+      logId,
+      status: "sent",
+    };
   } catch (error) {
     console.error("[EMAIL ERROR Excepción]", error);
-    return false;
+    const errMsg = error instanceof Error ? error.message : String(error);
+    const logId = await recordEmailLog({
+      orderId,
+      type,
+      toEmail: to,
+      subject,
+      status: "failed",
+      errorCode: "NETWORK_ERROR",
+      errorMessage: errMsg,
+      sentBy,
+    });
+
+    return {
+      ok: false,
+      simulated: false,
+      logId,
+      status: "failed",
+      errorCode: "NETWORK_ERROR",
+      errorMessage: errMsg,
+      userMessage: "No se pudo conectar con el servicio de correos.",
+    };
   }
 }
 
@@ -150,7 +395,7 @@ export async function sendWelcomeEmail(customerName: string, customerEmail: stri
     </div>
   `;
 
-  return sendEmail({ to: customerEmail, subject, html });
+  return sendEmail({ to: customerEmail, subject, html, type: "welcome" });
 }
 
 export async function sendOrderCreatedEmail({
@@ -161,6 +406,8 @@ export async function sendOrderCreatedEmail({
   totalVes,
   paymentType,
   reference,
+  orderId,
+  sentBy,
 }: {
   customerEmail: string;
   customerName: string;
@@ -169,6 +416,8 @@ export async function sendOrderCreatedEmail({
   totalVes?: string;
   paymentType: string;
   reference: string;
+  orderId?: string | null;
+  sentBy?: string | null;
 }) {
   const shortNum = shortOrderNumber(orderNumber);
   const subject = `Confirmación de Pedido ${shortNum} — Q´ FRANELAS`;
@@ -217,17 +466,28 @@ export async function sendOrderCreatedEmail({
     </div>
   `;
 
-  return sendEmail({ to: customerEmail, subject, html });
+  return sendEmail({
+    to: customerEmail,
+    subject,
+    html,
+    type: "order_created",
+    orderId,
+    sentBy,
+  });
 }
 
 export async function sendPaymentVerifiedEmail({
   customerEmail,
   customerName,
   orderNumber,
+  orderId,
+  sentBy,
 }: {
   customerEmail: string;
   customerName: string;
   orderNumber: string;
+  orderId?: string | null;
+  sentBy?: string | null;
 }) {
   const shortNum = shortOrderNumber(orderNumber);
   const subject = `Pago Aprobado: Pedido ${shortNum} en embalaje — Q´ FRANELAS`;
@@ -253,7 +513,14 @@ export async function sendPaymentVerifiedEmail({
     </div>
   `;
 
-  return sendEmail({ to: customerEmail, subject, html });
+  return sendEmail({
+    to: customerEmail,
+    subject,
+    html,
+    type: "payment_verified",
+    orderId,
+    sentBy,
+  });
 }
 
 export async function sendOrderShippedEmail({
@@ -264,6 +531,8 @@ export async function sendOrderShippedEmail({
   trackingNumber,
   packagePhotoUrl,
   guidePhotoUrl,
+  orderId,
+  sentBy,
 }: {
   customerEmail: string;
   customerName: string;
@@ -272,6 +541,8 @@ export async function sendOrderShippedEmail({
   trackingNumber?: string | null;
   packagePhotoUrl?: string | null;
   guidePhotoUrl?: string | null;
+  orderId?: string | null;
+  sentBy?: string | null;
 }) {
   const shortNum = shortOrderNumber(orderNumber);
   const subject = `¡Tu pedido ${shortNum} ha sido enviado! — Q´ FRANELAS`;
@@ -325,7 +596,14 @@ export async function sendOrderShippedEmail({
     </div>
   `;
 
-  return sendEmail({ to: customerEmail, subject, html });
+  return sendEmail({
+    to: customerEmail,
+    subject,
+    html,
+    type: "order_shipped",
+    orderId,
+    sentBy,
+  });
 }
 
 export async function sendVerificationPINCodeEmail(customerName: string, customerEmail: string, pinCode: string) {
@@ -356,5 +634,5 @@ export async function sendVerificationPINCodeEmail(customerName: string, custome
     </div>
   `;
 
-  return sendEmail({ to: customerEmail, subject, html });
+  return sendEmail({ to: customerEmail, subject, html, type: "verification_pin" });
 }

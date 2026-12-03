@@ -6,6 +6,7 @@ const PUBLIC_PATHS = [
   "/login",
   "/api/auth",
   "/api/v1/bot",
+  "/api/webhooks/resend",
   "/checkout",
   "/buscar-pedido",
   "/mis-pedidos",
