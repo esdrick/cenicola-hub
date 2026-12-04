@@ -58,7 +58,7 @@ export default async function ProductoDetailPage({
 
   const canEdit = session.role === "admin" || session.role === "inventario";
   const isVendor = session.role === "vendedora_online" || session.role === "vendedora_tienda";
-  const canUseCarts = isVendor || session.role === "admin";
+  const canUseCarts = isVendor || canEdit;
   const channel: "online" | "tienda" =
     session.role === "vendedora_online" ? "online" : "tienda";
 
@@ -200,6 +200,7 @@ export default async function ProductoDetailPage({
                 <AddToCartButton
                   product={product}
                   channel={channel}
+                  allowChannelSwitch={canEdit}
                   initialCarts={activeCarts}
                   inline
                 />

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useMemo } from "react";
 import Image from "next/image";
 import { Plus, Minus, ShoppingCart, Loader2, ImageOff, Check, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,7 @@ import type { ProductJSON, CartJSON } from "@/types";
 type Props = {
   product: ProductJSON;
   channel: "online" | "tienda";
+  allowChannelSwitch?: boolean;
   initialCarts?: CartJSON[];
   carts?: CartJSON[];
   onCartUpdate?: (cart: CartJSON) => void;
@@ -30,6 +31,7 @@ type Props = {
 export function AddToCartButton({
   product,
   channel,
+  allowChannelSwitch = false,
   initialCarts,
   carts: externalCarts,
   onCartUpdate,
@@ -38,7 +40,30 @@ export function AddToCartButton({
   iconOnly = false,
 }: Props) {
   const [internalCarts, setInternalCarts] = useState<CartJSON[]>(initialCarts ?? []);
-  const carts = externalCarts ?? internalCarts;
+  const allCarts = externalCarts ?? internalCarts;
+
+  const hasDefaultStock = product.variants.some(
+    (v) => v.is_active && (channel === "online" ? v.stock_online : v.stock_store) > 0
+  );
+  const otherChannel: "online" | "tienda" = channel === "online" ? "tienda" : "online";
+  const hasOtherStock = product.variants.some(
+    (v) => v.is_active && (otherChannel === "online" ? v.stock_online : v.stock_store) > 0
+  );
+
+  const [activeChannel, setActiveChannel] = useState<"online" | "tienda">(
+    allowChannelSwitch && !hasDefaultStock && hasOtherStock ? otherChannel : channel
+  );
+
+  useEffect(() => {
+    if (!allowChannelSwitch) {
+      setActiveChannel(channel);
+    }
+  }, [channel, allowChannelSwitch]);
+
+  const carts = useMemo(
+    () => allCarts.filter((c) => c.channel === activeChannel),
+    [allCarts, activeChannel]
+  );
 
   function handleCartUpdate(cart: CartJSON) {
     if (onCartUpdate) onCartUpdate(cart);
@@ -60,22 +85,40 @@ export function AddToCartButton({
   const [liveStock, setLiveStock] = useState<Record<string, number>>({});
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    setSelectedCartId((prev) => {
+      if (prev === "new") return carts[0]?.id ?? "new";
+      return carts.some((c) => c.id === prev) ? prev : (carts[0]?.id ?? "new");
+    });
+  }, [carts]);
+
   const variants = product.variants.filter((v) => {
-    const stock = liveStock[v.id] !== undefined ? liveStock[v.id] : (channel === "online" ? v.stock_online : v.stock_store);
+    const stock = liveStock[v.id] !== undefined ? liveStock[v.id] : (activeChannel === "online" ? v.stock_online : v.stock_store);
     return v.is_active && stock > 0;
   });
 
-  if (variants.length === 0 && Object.keys(liveStock).length === 0) return null;
+  const hasAnyChannelStock = allowChannelSwitch
+    ? product.variants.some((v) => v.is_active && (v.stock_online > 0 || v.stock_store > 0))
+    : variants.length > 0;
+
+  if (!hasAnyChannelStock && Object.keys(liveStock).length === 0) return null;
 
   function getStock(variantId: string) {
     if (liveStock[variantId] !== undefined) return liveStock[variantId];
     const v = product.variants.find((x) => x.id === variantId);
     if (!v) return 0;
-    return channel === "online" ? v.stock_online : v.stock_store;
+    return activeChannel === "online" ? v.stock_online : v.stock_store;
   }
 
   function getQty(variantId: string) {
     return qty[variantId] ?? 1;
+  }
+
+  function handleChannelSwitch(nextChannel: "online" | "tienda") {
+    if (nextChannel === activeChannel) return;
+    setActiveChannel(nextChannel);
+    setLiveStock({});
+    setError(null);
   }
 
   async function addToCart(variantId: string) {
@@ -89,7 +132,7 @@ export function AddToCartButton({
         const r = await fetch("/api/carts", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ channel, note: newCartNote.trim() || undefined }),
+          body: JSON.stringify({ channel: activeChannel, note: newCartNote.trim() || undefined }),
         });
         const j = await r.json();
         if (!r.ok) { setError(j.error ?? "Error al crear orden"); return; }
@@ -188,10 +231,39 @@ export function AddToCartButton({
           </div>
         </div>
 
+        {allowChannelSwitch && (
+          <div className="mb-4 space-y-1.5">
+            <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Canal</p>
+            <div className="flex gap-2">
+              {(["tienda", "online"] as const).map((ch) => (
+                <button
+                  key={ch}
+                  type="button"
+                  onClick={() => handleChannelSwitch(ch)}
+                  className={cn(
+                    "flex-1 rounded-lg border py-1.5 text-sm font-medium capitalize transition-colors",
+                    activeChannel === ch
+                      ? "border-gray-900 bg-gray-900 text-white"
+                      : "border-gray-200 text-gray-600 hover:border-gray-400"
+                  )}
+                >
+                  {ch}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Variant list */}
         <div className="space-y-2 mb-4">
-          <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Tallas disponibles</p>
-          {variants.map((v) => {
+          <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">
+            Tallas disponibles ({activeChannel})
+          </p>
+          {variants.length === 0 ? (
+            <p className="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-gray-400">
+              Sin stock disponible en canal {activeChannel}.
+            </p>
+          ) : variants.map((v) => {
             const stock = getStock(v.id);
             const q = getQty(v.id);
             const isAdding = adding === v.id;

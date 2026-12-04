@@ -136,9 +136,9 @@ export default async function ProductosPage({
     prisma.product.count({ where: { is_active: false } }),
   ]);
 
-  // Fetch active carts for vendors (and admin) to populate the cart selector
+  // Fetch active carts for vendors (and admin/inventario) to populate the cart selector
   let activeCarts: CartJSON[] = [];
-  if (isVendor || session.role === "admin") {
+  if (isVendor || canEdit) {
     const rawCarts = await prisma.cart.findMany({
       where: {
         vendor_id: session.id,
@@ -324,8 +324,8 @@ export default async function ProductosPage({
           products={data}
           channel={channel}
           initialCarts={activeCarts}
-          isAdmin={session.role === "admin"}
-          showCartActions={isVendor || session.role === "admin"}
+          isAdmin={canEdit}
+          showCartActions={isVendor || canEdit}
           canBulkDeactivate={canEdit && !showInactive}
           fromUrl={currentCatalogUrl}
         />

@@ -89,7 +89,7 @@ export default async function OrdenesPage({ searchParams }: { searchParams: SP }
     canSeeAll
       ? prisma.user.findMany({
           where: {
-            role: { in: ["vendedora_online", "vendedora_tienda", "admin"] },
+            role: { in: ["vendedora_online", "vendedora_tienda", "admin", "inventario"] },
             is_active: true,
           },
           select: { id: true, name: true },
