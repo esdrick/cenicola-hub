@@ -102,3 +102,23 @@ export function canResendEmailType(type: EmailTypeValue): boolean {
  * sin almacenar correo del cliente, asunto ni códigos PIN.
  */
 export const EXTERNAL_WEB_EMAIL_MARKER = "[web-externo]";
+
+/**
+ * Devuelve una descripción breve y amigable (sin jerga técnica ni códigos)
+ * para mostrar en el panel de correos cuando un envío tiene problemas.
+ */
+export function getFriendlyEmailError(
+  status: EmailStatusValue,
+  errorCode?: string | null
+): string | null {
+  if (errorCode === "VALIDATION_ERROR") return "Correo inválido o mal escrito";
+  if (errorCode === "DAILY_QUOTA_EXCEEDED") return "Límite diario alcanzado";
+  if (errorCode === "MONTHLY_QUOTA_EXCEEDED") return "Límite mensual alcanzado";
+  if (errorCode === "RATE_LIMIT_EXCEEDED") return "Intenta reenviar en unos segundos";
+  if (status === "quota_exceeded") return "Límite de envíos alcanzado";
+  if (status === "bounced") return "Dirección inexistente o buzón lleno";
+  if (status === "complained") return "Marcado como spam por el cliente";
+  if (status === "delivery_delayed") return "Entrega retrasada temporalmente";
+  if (status === "failed") return "No se pudo enviar el correo";
+  return null;
+}

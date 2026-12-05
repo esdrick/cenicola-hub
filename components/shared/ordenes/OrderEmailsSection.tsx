@@ -91,10 +91,10 @@ export function OrderEmailsSection({ logs }: { logs: SerializedEmailLog[] }) {
   }
 
   return (
-    <div className="rounded-xl border bg-white overflow-hidden">
-      <div className="border-b px-5 py-3 flex items-center justify-between gap-2">
+    <div className="min-w-0 rounded-xl border bg-white overflow-hidden">
+      <div className="border-b px-3 sm:px-5 py-3 flex items-center justify-between gap-2">
         <h2 className="flex items-center gap-1.5 text-sm font-semibold text-gray-700">
-          <Mail size={14} />
+          <Mail size={14} className="shrink-0" />
           Notificaciones por Correo ({logs.length})
         </h2>
       </div>
@@ -102,7 +102,7 @@ export function OrderEmailsSection({ logs }: { logs: SerializedEmailLog[] }) {
       {feedback && (
         <div
           className={cn(
-            "mx-5 mt-3 flex items-start gap-2 rounded-lg border px-3 py-2 text-xs",
+            "mx-3 sm:mx-5 mt-3 flex items-start gap-2 rounded-lg border px-3 py-2 text-xs",
             feedback.type === "success"
               ? "border-emerald-200 bg-emerald-50 text-emerald-800"
               : "border-orange-300 bg-orange-50 text-orange-900"
@@ -113,12 +113,12 @@ export function OrderEmailsSection({ logs }: { logs: SerializedEmailLog[] }) {
           ) : (
             <AlertTriangle size={14} className="mt-0.5 shrink-0 text-orange-600" />
           )}
-          <span>{feedback.text}</span>
+          <span className="min-w-0 break-words">{feedback.text}</span>
         </div>
       )}
 
       {logs.length === 0 ? (
-        <div className="px-5 py-4 text-xs text-gray-400">
+        <div className="px-3 sm:px-5 py-4 text-xs text-gray-400">
           No se han registrado envíos de correo para esta orden todavía.
         </div>
       ) : (
@@ -130,36 +130,35 @@ export function OrderEmailsSection({ logs }: { logs: SerializedEmailLog[] }) {
             const isResending = resendingId === log.id;
 
             return (
-              <div key={log.id} className="px-5 py-3.5 space-y-2 text-xs">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="space-y-0.5 min-w-0">
+              <div key={log.id} className="px-3 sm:px-5 py-3.5 space-y-2 text-xs min-w-0">
+                <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between min-w-0">
+                  <div className="space-y-0.5 min-w-0 sm:flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-gray-900">
                         {EMAIL_TYPE_LABELS[log.type] ?? log.type}
                       </span>
                       <span
                         className={cn(
-                          "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium",
+                          "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium",
                           meta.badgeCls
                         )}
                       >
-                        <span className={cn("h-1.5 w-1.5 rounded-full", meta.dotCls)} />
-                        {meta.label}
+                        <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", meta.dotCls)} />
+                        {meta.shortLabel}
                       </span>
                     </div>
                     <p className="text-gray-600 break-all">
                       Para: <span className="font-mono text-gray-800">{log.to_email}</span>
                     </p>
-                    <p className="text-[11px] text-gray-400" suppressHydrationWarning>
-                      Enviado: {formatDateVE(log.created_at)}
+                    <p className="text-[11px] text-gray-400">
+                      {formatDateVE(log.created_at)}
                       {log.delivered_at && ` · Entregado: ${formatDateVE(log.delivered_at)}`}
-                      {log.bounced_at && ` · Rebotó: ${formatDateVE(log.bounced_at)}`}
-                      {log.sender_name && ` · Por: ${log.sender_name}`}
+                      {log.sender_name && ` · ${log.sender_name}`}
                     </p>
                   </div>
 
                   {resendable && !isEditing && (
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                       {meta.isProblem && (
                         <Button
                           type="button"
@@ -194,13 +193,6 @@ export function OrderEmailsSection({ logs }: { logs: SerializedEmailLog[] }) {
                   )}
                 </div>
 
-                {log.error_message && meta.isProblem && (
-                  <div className="flex items-start gap-1.5 rounded-md border border-red-200 bg-red-50/70 px-2.5 py-1.5 text-[11px] text-red-800">
-                    <AlertTriangle size={12} className="mt-0.5 shrink-0 text-red-500" />
-                    <span className="break-words">{log.error_message}</span>
-                  </div>
-                )}
-
                 {isEditing && (
                   <div className="flex flex-wrap items-center gap-2 rounded-md border bg-gray-50 p-2">
                     <Input
@@ -208,7 +200,7 @@ export function OrderEmailsSection({ logs }: { logs: SerializedEmailLog[] }) {
                       value={editEmail}
                       onChange={(e) => setEditEmail(e.target.value)}
                       placeholder="nuevo@correo.com"
-                      className="h-7 flex-1 min-w-[180px] bg-white text-xs"
+                      className="h-7 flex-1 min-w-[160px] bg-white text-xs"
                     />
                     <Button
                       type="button"
@@ -217,7 +209,7 @@ export function OrderEmailsSection({ logs }: { logs: SerializedEmailLog[] }) {
                       disabled={isResending || !editEmail.trim()}
                       onClick={() => handleResend(log, editEmail)}
                     >
-                      {isResending ? "Enviando..." : "Enviar a este correo"}
+                      {isResending ? "Enviando..." : "Enviar"}
                     </Button>
                     <Button
                       type="button"

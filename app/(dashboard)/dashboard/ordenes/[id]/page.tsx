@@ -448,7 +448,7 @@ export default async function OrderDetailPage({
         </div>
 
         {/* ── Right: customer + payments ── */}
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5">
           {/* Customer */}
           <div className="rounded-xl border bg-white p-5 space-y-3">
             <h2 className="flex items-center gap-1.5 text-sm font-semibold text-gray-700">
@@ -469,11 +469,11 @@ export default async function OrderDetailPage({
                 </div>
               )}
               {customerEmail && (
-                <div className="flex items-center gap-1.5 text-gray-500">
+                <div className="flex min-w-0 items-center gap-1.5 text-gray-500">
                   <Mail size={14} className="text-gray-400 flex-shrink-0" />
                   <a
                     href={`mailto:${customerEmail}`}
-                    className="hover:underline hover:text-gray-700 truncate"
+                    className="min-w-0 flex-1 truncate hover:underline hover:text-gray-700"
                   >
                     {customerEmail}
                   </a>

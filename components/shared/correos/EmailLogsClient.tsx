@@ -18,6 +18,7 @@ import {
   EMAIL_STATUS_META,
   EMAIL_TYPE_LABELS,
   canResendEmailType,
+  getFriendlyEmailError,
   type EmailStatusValue,
   type EmailTypeValue,
 } from "@/lib/email-status";
@@ -339,11 +340,14 @@ export function EmailLogsClient({
                             Entregado: {formatDateVE(row.delivered_at)}
                           </div>
                         )}
-                        {row.error_message && meta.isProblem && (
-                          <div className="mt-1 max-w-[240px] text-[11px] text-red-700 break-words">
-                            {row.error_message}
-                          </div>
-                        )}
+                        {meta.isProblem && (() => {
+                          const hint = getFriendlyEmailError(row.status, row.error_code);
+                          return hint ? (
+                            <div className="mt-1 whitespace-nowrap text-[11px] text-red-700">
+                              {hint}
+                            </div>
+                          ) : null;
+                        })()}
                       </td>
 
                       <td className="whitespace-nowrap px-3 py-3 text-right sm:px-4">
