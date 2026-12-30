@@ -14,6 +14,7 @@ import {
   Store,
   Sparkles,
   Mail,
+  Globe,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { UserRole } from "@/app/generated/prisma/client";
@@ -35,6 +36,7 @@ const ADMIN_NAV: NavItem[] = [
   { label: "Finanzas",    href: "/dashboard/finanzas",    icon: BarChart3 },
   { label: "Cierre de Tienda", href: "/dashboard/cierre-tienda", icon: Store },
   { label: "Promociones Web", href: "/dashboard/promociones", icon: Sparkles },
+  { label: "Tienda Web",  href: "/dashboard/tienda-web",  icon: Globe },
   { label: "Correos",     href: "/dashboard/correos",     icon: Mail },
   { label: "Usuarios",    href: "/dashboard/usuarios",    icon: UserCog },
 ];

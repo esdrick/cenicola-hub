@@ -1,10 +1,12 @@
+import Link from "next/link";
 import { prisma } from "@/lib/prisma";
+import { getEvaluatedStorePause } from "@/lib/store-pause";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { DollarSign, TrendingUp, ShoppingCart, Clock } from "lucide-react";
+import { DollarSign, TrendingUp, ShoppingCart, Clock, PauseCircle, ArrowRight } from "lucide-react";
 
 const STATUS_LABELS: Record<string, string> = {
   pendiente_pago:   "Pendiente pago",
@@ -56,6 +58,7 @@ export async function AdminDashboard() {
     cuentasCobrar,
     ordenesPorEstado,
     topSellersRaw,
+    storePause,
   ] = await Promise.all([
     prisma.order.aggregate({
       where: { status: "completada", created_at: { gte: todayStart, lte: todayEnd } },
@@ -83,6 +86,7 @@ export async function AdminDashboard() {
       orderBy: { _sum: { total_usd: "desc" } },
       take: 3,
     }),
+    getEvaluatedStorePause(now),
   ]);
 
   const sellerIds = topSellersRaw.map((s) => s.created_by).filter((id): id is string => id !== null);
@@ -147,6 +151,39 @@ export async function AdminDashboard() {
 
   return (
     <div className="space-y-6">
+      {(storePause.status === "active" || storePause.status === "scheduled") && (
+        <div
+          className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
+            storePause.status === "active"
+              ? "border-amber-300 bg-amber-50 text-amber-950"
+              : "border-blue-200 bg-blue-50 text-blue-950"
+          }`}
+        >
+          <div className="flex items-center gap-2.5">
+            <PauseCircle
+              size={18}
+              className={storePause.status === "active" ? "text-amber-700 shrink-0" : "text-blue-700 shrink-0"}
+            />
+            <div>
+              <span className="font-semibold">
+                {storePause.status === "active"
+                  ? "Compras web pausadas"
+                  : "Pausa de compras web programada"}
+              </span>
+              {storePause.periodLabel && (
+                <span className="ml-2 text-xs opacity-80">({storePause.periodLabel})</span>
+              )}
+            </div>
+          </div>
+          <Link
+            href="/dashboard/tienda-web"
+            className="inline-flex items-center gap-1 text-xs font-semibold underline underline-offset-2 hover:opacity-75"
+          >
+            Gestionar Tienda Web <ArrowRight size={13} />
+          </Link>
+        </div>
+      )}
+
       {/* Tarjetas */}
       <div className="grid gap-4 grid-cols-2">
         {CARDS.map((c) => (

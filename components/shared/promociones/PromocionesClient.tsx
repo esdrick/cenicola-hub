@@ -945,53 +945,52 @@ export function PromocionesClient({
 
             <div
               className={cn(
-                "relative overflow-hidden rounded-xl border p-4 transition-all sm:p-5",
-                currentTheme.bannerContainerClass
+                "relative overflow-hidden rounded-xl border border-gray-200 bg-black p-5 sm:p-7 transition-all"
               )}
             >
-              <div className="flex flex-col items-center justify-between gap-3.5 text-center sm:flex-row sm:text-left">
-                <div className="min-w-0 space-y-1.5">
-                  <div className="flex flex-col items-center gap-1.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2">
-                    <span
-                      className={cn(
-                        "inline-block shrink-0 rounded px-2 py-0.5 text-[11px]",
-                        currentTheme.badgePreviewClass
-                      )}
-                    >
-                      {badgeText || "OFERTA"}
-                    </span>
-                    <h3
-                      className={cn(
-                        "text-base leading-tight sm:text-lg md:text-xl",
-                        currentTheme.bannerTitleClass
-                      )}
-                    >
-                      {bannerTitle || "Título del banner de promoción"}
-                    </h3>
-                  </div>
-                  {bannerSubtitle && (
-                    <p
-                      className={cn(
-                        "text-xs sm:text-sm",
-                        currentTheme.bannerSubtitleClass
-                      )}
-                    >
-                      {bannerSubtitle}
-                    </p>
-                  )}
+              <div
+                className={cn(
+                  "pointer-events-none absolute inset-0 opacity-60",
+                  currentTheme.bannerContainerClass
+                )}
+              />
+              <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/75 via-black/45 to-transparent" />
+
+              <div className="relative z-10 max-w-xl space-y-2.5 text-left">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={cn(
+                      "inline-block shrink-0 rounded px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider",
+                      currentTheme.badgePreviewClass
+                    )}
+                  >
+                    {badgeText || "OFERTA"}
+                  </span>
                 </div>
 
-                {bannerCtaText && (
-                  <button
-                    type="button"
+                <h3 className="text-xl sm:text-3xl font-normal uppercase tracking-tight leading-none text-white">
+                  {bannerTitle || "Título del banner de promoción"}
+                </h3>
+
+                {bannerSubtitle && (
+                  <p className="text-xs sm:text-sm text-neutral-200 leading-relaxed max-w-md">
+                    {bannerSubtitle}
+                  </p>
+                )}
+
+                <div className="pt-2 flex flex-wrap items-center gap-2.5">
+                  <span
                     className={cn(
-                      "w-full shrink-0 rounded-lg px-4 py-2 text-xs sm:w-auto sm:text-sm",
+                      "inline-flex items-center px-5 py-2.5 text-[11px] font-semibold uppercase tracking-widest",
                       currentTheme.bannerButtonClass
                     )}
                   >
-                    {bannerCtaText}
-                  </button>
-                )}
+                    {bannerCtaText || "Ver ofertas"}
+                  </span>
+                  <span className="inline-flex items-center border border-white/60 px-4 py-2.5 text-[11px] font-normal uppercase tracking-widest text-white">
+                    VER TIENDA
+                  </span>
+                </div>
               </div>
             </div>
           </div>
