@@ -943,18 +943,8 @@ export function PromocionesClient({
               <span className="text-gray-400">Tema: {currentTheme.name}</span>
             </div>
 
-            <div
-              className={cn(
-                "relative overflow-hidden rounded-xl border border-gray-200 bg-black p-5 sm:p-7 transition-all"
-              )}
-            >
-              <div
-                className={cn(
-                  "pointer-events-none absolute inset-0 opacity-60",
-                  currentTheme.bannerContainerClass
-                )}
-              />
-              <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/75 via-black/45 to-transparent" />
+            <div className="relative overflow-hidden rounded-xl border border-gray-200 bg-neutral-950 p-5 sm:p-7 transition-all">
+              <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/80 via-black/50 to-transparent" />
 
               <div className="relative z-10 max-w-xl space-y-2.5 text-left">
                 <div className="flex flex-wrap items-center gap-2">
