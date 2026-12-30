@@ -3,7 +3,6 @@
 import { useState, useMemo } from "react";
 import {
   CheckCircle2,
-  Save,
   Loader2,
   AlertTriangle,
   ArrowRight,
@@ -141,9 +140,9 @@ export function StorePauseClient({ initialConfig }: StorePauseClientProps) {
   return (
     <div className="space-y-4">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2.5">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Tienda Web</h1>
             <Badge className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${statusBadge.className}`}>
               {statusBadge.label}
@@ -154,9 +153,14 @@ export function StorePauseClient({ initialConfig }: StorePauseClientProps) {
           </p>
         </div>
 
-        <Button onClick={handleSave} disabled={saving} className="w-full sm:w-auto gap-2">
-          {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-          {saving ? "Guardando..." : "Guardar cambios"}
+        <Button
+          onClick={handleSave}
+          disabled={saving}
+          size="sm"
+          className="shrink-0 px-4"
+        >
+          {saving && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+          {saving ? "Guardando..." : "Guardar"}
         </Button>
       </div>
 
@@ -233,8 +237,8 @@ export function StorePauseClient({ initialConfig }: StorePauseClientProps) {
             </div>
           </CardHeader>
           <CardContent className="px-4 sm:px-6 pb-4 space-y-3">
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="min-w-0 space-y-1">
                 <Label htmlFor="pause-start-date" className="text-xs text-gray-600">
                   Desde
                 </Label>
@@ -242,6 +246,7 @@ export function StorePauseClient({ initialConfig }: StorePauseClientProps) {
                   id="pause-start-date"
                   type="date"
                   value={startDate}
+                  className="w-full min-w-0 max-w-full appearance-none text-sm"
                   onChange={(e) => {
                     setStartDate(e.target.value);
                     setError(null);
@@ -249,7 +254,7 @@ export function StorePauseClient({ initialConfig }: StorePauseClientProps) {
                 />
               </div>
 
-              <div className="space-y-1">
+              <div className="min-w-0 space-y-1">
                 <Label htmlFor="pause-end-date" className="text-xs text-gray-600">
                   Hasta
                 </Label>
@@ -258,6 +263,7 @@ export function StorePauseClient({ initialConfig }: StorePauseClientProps) {
                   type="date"
                   value={endDate}
                   min={startDate || undefined}
+                  className="w-full min-w-0 max-w-full appearance-none text-sm"
                   onChange={(e) => {
                     setEndDate(e.target.value);
                     setError(null);
@@ -337,7 +343,8 @@ export function StorePauseClient({ initialConfig }: StorePauseClientProps) {
                 id="pause-message"
                 value={message}
                 maxLength={400}
-                rows={2}
+                rows={4}
+                className="min-h-[112px] text-sm leading-relaxed resize-y"
                 onChange={(e) => setMessage(e.target.value)}
               />
             </div>
